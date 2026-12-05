@@ -1,0 +1,45 @@
+### 고액 식대 제출 (alice) - 승인 필요(PENDING_APPROVAL) 기대
+POST http://localhost:8080/api/claims
+Authorization: Basic alice pass
+Content-Type: application/json
+
+{
+  "receiptText": "한식당 2026-12-04 19:00 200,000원 참석: 김철수",
+  "memo": "팀 회식"
+}
+
+> {%
+	client.global.set("claimId", response.body.id);
+%}
+
+### 승인 대기 목록 (bob, alice의 관리자) - 200
+GET http://localhost:8080/api/approvals
+Authorization: Basic bob pass
+
+### 다른 관리자(dave)가 alice의 청구를 결정 - 404
+POST http://localhost:8080/api/approvals/{{claimId}}
+Authorization: Basic dave pass
+Content-Type: application/json
+
+{
+  "approved": true
+}
+
+### 승인 (bob) - 200, status APPROVED
+POST http://localhost:8080/api/approvals/{{claimId}}
+Authorization: Basic bob pass
+Content-Type: application/json
+
+{
+  "approved": true,
+  "comment": "팀 행사 확인"
+}
+
+### 같은 청구를 다시 승인 (bob) - 409
+POST http://localhost:8080/api/approvals/{{claimId}}
+Authorization: Basic bob pass
+Content-Type: application/json
+
+{
+  "approved": true
+}

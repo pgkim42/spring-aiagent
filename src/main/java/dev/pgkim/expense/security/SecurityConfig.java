@@ -42,6 +42,8 @@ public class SecurityConfig {
 				// CSRF 공격 면이 없다. 그래서 CSRF 보호를 끈다.
 				.csrf(AbstractHttpConfigurer::disable)
 				.authorizeHttpRequests(auth -> auth
+						// 오류 디스패치(/error)를 막으면 404/409 같은 실제 상태가 403으로 덮인다.
+						.requestMatchers("/error").permitAll()
 						.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
 						.requestMatchers("/api/approvals/**").hasRole("MANAGER")
 						.requestMatchers("/actuator/**").hasRole("MANAGER")

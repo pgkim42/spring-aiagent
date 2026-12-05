@@ -92,6 +92,29 @@ public class ClaimRepository {
 			.update();
 	}
 
+	/** 관리자 결정을 기록하며 PENDING_APPROVAL → DECIDING으로 선점한다. 바뀐 행 수(0 또는 1)를 돌려준다. */
+	public int markDeciding(UUID id, String managerId, @Nullable String comment) {
+		return this.jdbc.sql("""
+				update expense_claim
+				set status = ?, decided_by = ?, decision_comment = ?, updated_at = now()
+				where id = ? and status = ?
+				""")
+			.params(ClaimStatus.DECIDING.name(), managerId, comment, id, ClaimStatus.PENDING_APPROVAL.name())
+			.update();
+	}
+
+	/** 해당 관리자가 승인해야 하는 승인 대기 청구를 오래된 순으로 돌려준다. */
+	public List<ClaimRow> findPendingForManager(String managerId) {
+		return this.jdbc.sql("""
+				select c.id, c.session_id, c.employee_id, c.status, c.receipt_text, c.memo, c.reference_date,
+				       c.extracted::text as extracted, c.verdict, c.reasons::text as reasons,
+				       c.approval_question, c.decided_by, c.decision_comment
+				from expense_claim c join employee e on e.id = c.employee_id
+				where c.status = ? and e.manager_id = ?
+				order by c.created_at
+				""").params(ClaimStatus.PENDING_APPROVAL.name(), managerId).query(this::mapRow).list();
+	}
+
 	/** 최근 신청 이력 한 건의 요약. */
 	public List<RecentClaim> findRecent(String employeeId, LocalDate since) {
 		return this.jdbc.sql("""

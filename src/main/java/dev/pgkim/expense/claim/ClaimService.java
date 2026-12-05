@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import dev.pgkim.expense.agent.ApprovalRequest;
 import dev.pgkim.expense.agent.ClaimDecision;
 import dev.pgkim.expense.agent.ClaimRequest;
 import dev.pgkim.expense.domain.Assessment;
@@ -14,6 +15,7 @@ import dev.pgkim.expense.domain.ClaimStatus;
 import dev.pgkim.expense.domain.EmployeeRepository;
 
 import org.springframework.ai.agent.Agent;
+import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.RunIdentification;
 import org.springframework.stereotype.Service;
@@ -49,6 +51,14 @@ public class ClaimService {
 				.result(new ClaimRequest(id, input.receiptText(), input.memo(), referenceDate),
 						new RunIdentification(sessionId, id.toString()))
 				.output();
+		}
+		catch (InteractionRequiredException ex) {
+			// 에이전트가 관리자 승인을 기다리며 멈췄다. 상태는 체크포인트에 있고 여기서는 대기 상태만 기록한다.
+			ApprovalRequest request = (ApprovalRequest) ex.getPayload();
+			Assessment assessment = request.assessment();
+			this.claims.saveOutcome(id, ClaimStatus.PENDING_APPROVAL, assessment.extracted(), assessment.verdict(),
+					assessment.reasons(), request.question());
+			return ClaimView.from(this.claims.findById(id).orElseThrow());
 		}
 		catch (RunException ex) {
 			this.claims.saveOutcome(id, ClaimStatus.FAILED, null, null, List.of(), null);
