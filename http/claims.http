@@ -1,0 +1,39 @@
+### 택시 영수증 제출 (alice) - 자동 승인 기대
+POST http://localhost:8080/api/claims
+Authorization: Basic alice pass
+Content-Type: application/json
+
+{
+  "receiptText": "카카오T 택시 2026-12-04 08:10 12,000원",
+  "memo": "고객사 방문"
+}
+
+> {%
+	client.global.set("claimId", response.body.id);
+%}
+
+### 고액 식대 제출 (alice) - 승인 필요 기대
+POST http://localhost:8080/api/claims
+Authorization: Basic alice pass
+Content-Type: application/json
+
+{
+  "receiptText": "한식당 2026-12-04 12:30 80,000원 참석: 김철수",
+  "memo": "팀 점심"
+}
+
+> {%
+	client.global.set("claimId", response.body.id);
+%}
+
+### 청구 조회 (alice, 본인) - 200
+GET http://localhost:8080/api/claims/{{claimId}}
+Authorization: Basic alice pass
+
+### 청구 조회 (bob, alice의 매니저) - 200
+GET http://localhost:8080/api/claims/{{claimId}}
+Authorization: Basic bob pass
+
+### 청구 조회 (carol, 남의 청구) - 404 (존재 여부를 숨겨요)
+GET http://localhost:8080/api/claims/{{claimId}}
+Authorization: Basic carol pass
