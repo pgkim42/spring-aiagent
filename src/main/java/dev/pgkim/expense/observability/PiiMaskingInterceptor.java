@@ -12,8 +12,8 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.stereotype.Component;
 
 /**
- * 모델 호출 직전 방어선. 입구에서 가렸더라도 도구 결과나 이전 상태로 원문이 섞여 들어올 수 있으므로,
- * 모델로 나가는 모든 사용자 메시지를 한 번 더 마스킹한다.
+ * 모델 호출 직전 방어선. 모델로 나가는 사용자 메시지(UserMessage)의 본문만 한 번 더 마스킹한다.
+ * 도구 결과와 이전 상태는 이미 마스킹되어 저장된 값을 읽으므로 여기서 다시 가리지 않는다.
  */
 @Component
 public class PiiMaskingInterceptor implements ModelCallInterceptor {

@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import dev.pgkim.expense.claim.ClaimView;
 
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,7 +30,7 @@ class ApprovalController {
 	}
 
 	@PostMapping("/{id}")
-	ClaimView decide(Principal principal, @PathVariable UUID id, @RequestBody ApprovalInput input) {
+	ClaimView decide(Principal principal, @PathVariable UUID id, @Valid @RequestBody ApprovalInput input) {
 		return this.service.decide(principal.getName(), id, input);
 	}
 

@@ -243,7 +243,7 @@ public class ClaimAgentFactory {
 		Node<Assessment, ClaimDecision> finish = AgentNodes.builder("finish")
 			.inputType(Assessment.class)
 			.outputType(ClaimDecision.class)
-			.action((assessment, ctx) -> new ClaimDecision(statusOf(assessment.verdict()), assessment, null, null,
+			.action((assessment, ctx) -> new ClaimDecision(statusOf(assessment.verdict()), assessment, null,
 					ctx.getRoot().getStorage().getOrNull(REVIEW_NOTES)))
 			.build();
 
@@ -267,7 +267,7 @@ public class ClaimAgentFactory {
 			.action((decision, ctx) -> {
 				Assessment assessment = ctx.getRoot().getStorage().get(ASSESSMENT);
 				ClaimStatus status = decision.approved() ? ClaimStatus.APPROVED : ClaimStatus.REJECTED;
-				return new ClaimDecision(status, assessment, null, null,
+				return new ClaimDecision(status, assessment, null,
 						ctx.getRoot().getStorage().getOrNull(REVIEW_NOTES));
 			})
 			.build();
@@ -283,8 +283,8 @@ public class ClaimAgentFactory {
 				ExtractedExpense e = decision.assessment().extracted();
 				PaymentReceipt receipt = this.erpClient.requestPayment(new PaymentCommand(ctx.getRunId().runId(),
 						request.claimId(), caller.employeeId(), e.amount(), e.currency()));
-				return new ClaimDecision(ClaimStatus.PAID, decision.assessment(), decision.approvalQuestion(),
-						receipt.paymentId(), decision.reviewNotes());
+				return new ClaimDecision(ClaimStatus.PAID, decision.assessment(), receipt.paymentId(),
+						decision.reviewNotes());
 			})
 			.build();
 

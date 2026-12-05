@@ -93,6 +93,13 @@ public class ClaimRepository {
 			.update();
 	}
 
+	/** 접수 단계(RECEIVED) 청구만 FAILED로 바꾼다. 이미 결과가 기록된 청구는 건드리지 않는다. 바뀐 행 수(0 또는 1)를 돌려준다. */
+	public int markFailed(UUID id) {
+		return this.jdbc.sql("update expense_claim set status = ?, updated_at = now() where id = ? and status = ?")
+			.params(ClaimStatus.FAILED.name(), id, ClaimStatus.RECEIVED.name())
+			.update();
+	}
+
 	/** 클라이언트가 스트림을 끊은 접수 단계 청구를 FAILED로 표시한다. 바뀐 행 수(0 또는 1)를 돌려준다. */
 	public int markCancelled(UUID id) {
 		return this.jdbc.sql("""
@@ -164,7 +171,8 @@ public class ClaimRepository {
 		return this.jdbc.sql("""
 				select id from expense_claim
 				where employee_id = ? and id <> ?
-				  and status not in ('REJECTED', 'CANCELLED', 'FAILED')
+				  and (status not in ('REJECTED', 'CANCELLED', 'FAILED')
+				       or exists (select 1 from payment_request p where p.claim_id = expense_claim.id))
 				  and (extracted->>'amount')::numeric = ?
 				  and (extracted->>'spentAt')::timestamp between ? and ?
 				  and lower(regexp_replace(extracted->>'merchant', '\\s', '', 'g')) = ?

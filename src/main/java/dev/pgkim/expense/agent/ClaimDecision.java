@@ -6,7 +6,7 @@ import dev.pgkim.expense.domain.ClaimStatus;
 
 import org.jspecify.annotations.Nullable;
 
-public record ClaimDecision(ClaimStatus status, Assessment assessment, @Nullable String approvalQuestion,
-		@Nullable String paymentId, @Nullable PolicyNotes reviewNotes) {
+public record ClaimDecision(ClaimStatus status, Assessment assessment, @Nullable String paymentId,
+		@Nullable PolicyNotes reviewNotes) {
 
 }

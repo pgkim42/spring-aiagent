@@ -55,7 +55,14 @@ public class AuditTrailFeature implements Feature {
 	}
 
 	private String aroundTool(ToolCallInterceptor.Joinpoint jp, String name, String arguments, ExecutionContext ctx) {
-		String result = jp.proceed(name, arguments, ctx);
+		String result;
+		try {
+			result = jp.proceed(name, arguments, ctx);
+		}
+		catch (RuntimeException ex) {
+			record(ctx, "TOOL_FAILED", name, json(ctx, Map.of("error", ex.getClass().getSimpleName())));
+			throw ex;
+		}
 		Map<String, String> detail = new LinkedHashMap<>();
 		detail.put("arguments", clip(arguments));
 		detail.put("result", clip(result));
@@ -65,7 +72,14 @@ public class AuditTrailFeature implements Feature {
 
 	private ChatResponse aroundModel(ModelCallInterceptor.Joinpoint jp, org.springframework.ai.chat.prompt.Prompt prompt,
 			ExecutionContext ctx) {
-		ChatResponse response = jp.proceed(prompt, ctx);
+		ChatResponse response;
+		try {
+			response = jp.proceed(prompt, ctx);
+		}
+		catch (RuntimeException ex) {
+			record(ctx, "MODEL_FAILED", null, json(ctx, Map.of("error", ex.getClass().getSimpleName())));
+			throw ex;
+		}
 		Usage usage = response != null && response.getMetadata() != null ? response.getMetadata().getUsage() : null;
 		// 프롬프트 본문은 남기지 않고 메시지 수만 기록한다.
 		this.jdbc.sql("""

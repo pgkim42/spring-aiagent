@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -34,6 +35,9 @@ class RepositoryIntegrationTest {
 
 	@Autowired
 	ClaimRepository claims;
+
+	@Autowired
+	JdbcClient jdbc;
 
 	@Test
 	void seedEmployeesAndPolicies() {
@@ -106,6 +110,51 @@ class RepositoryIntegrationTest {
 	@Test
 	void findClaimantThrowsForMissingClaim() {
 		assertThatIllegalStateException().isThrownBy(() -> this.claims.findClaimant(UUID.randomUUID()));
+	}
+
+	@Test
+	void markFailedOnlyChangesReceivedClaims() {
+		UUID received = UUID.randomUUID();
+		this.claims.insert(received, "session-f1", "alice", "영수증", null, LocalDate.of(2026, 12, 5));
+		UUID paid = UUID.randomUUID();
+		this.claims.insert(paid, "session-f2", "alice", "영수증", null, LocalDate.of(2026, 12, 5));
+		this.claims.transition(paid, ClaimStatus.RECEIVED, ClaimStatus.PAID);
+
+		assertThat(this.claims.markFailed(received)).isEqualTo(1);
+		assertThat(this.claims.markFailed(paid)).isEqualTo(0);
+
+		assertThat(this.claims.findById(received).orElseThrow().status()).isEqualTo(ClaimStatus.FAILED);
+		assertThat(this.claims.findById(paid).orElseThrow().status()).isEqualTo(ClaimStatus.PAID);
+	}
+
+	@Test
+	void failedClaimWithPaymentStillCountsAsDuplicateCandidate() {
+		String merchant = "dupfailed" + UUID.randomUUID().toString().replace("-", "");
+		LocalDateTime spentAt = LocalDateTime.of(2026, 12, 4, 12, 30);
+		BigDecimal amount = new BigDecimal("777123");
+		UUID paidThenFailed = failedClaim(merchant, amount, spentAt);
+		this.jdbc.sql("""
+				insert into payment_request (idempotency_key, claim_id, employee_id, amount, currency)
+				values (:key, :claimId, 'alice', :amount, 'KRW')""")
+			.param("key", "key-" + paidThenFailed)
+			.param("claimId", paidThenFailed)
+			.param("amount", amount)
+			.update();
+		UUID failedWithoutPayment = failedClaim(merchant, amount, spentAt);
+
+		List<UUID> candidates = this.claims.findDuplicateCandidates("alice", UUID.randomUUID(), amount, merchant,
+				spentAt.minusHours(1), spentAt.plusHours(1));
+
+		assertThat(candidates).containsExactly(paidThenFailed).doesNotContain(failedWithoutPayment);
+	}
+
+	private UUID failedClaim(String merchant, BigDecimal amount, LocalDateTime spentAt) {
+		UUID id = UUID.randomUUID();
+		this.claims.insert(id, "session-" + id, "alice", "영수증", null, LocalDate.of(2026, 12, 5));
+		ExtractedExpense extracted = new ExtractedExpense(amount, "KRW", spentAt, merchant, ExpenseCategory.MEAL,
+				List.of("alice"), null);
+		this.claims.saveOutcome(id, ClaimStatus.FAILED, extracted, Verdict.NEEDS_APPROVAL, List.of(), null);
+		return id;
 	}
 
 }

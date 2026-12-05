@@ -59,7 +59,7 @@ class AssistantToolsAuthorizationTest {
 
 	/** 참석자가 있는 20만 원대 식비를 제출해 PENDING_APPROVAL 신청을 만든다. 모델 응답 하나를 소비한다. */
 	private UUID pendingClaim(String user) throws Exception {
-		int amount = 300_000 + SEQ.incrementAndGet() * 10 + (int) (Math.random() * 9);
+		int amount = 300_000 + SEQ.incrementAndGet() * 10;
 		String merchant = "어시스턴트식당-" + UUID.randomUUID();
 		model.reply("""
 				{"amount":%d,"currency":"KRW","spentAt":"2026-12-04T19:00:00","merchant":"%s","category":"MEAL","attendees":["김철수"],"note":null}"""

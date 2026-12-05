@@ -46,6 +46,9 @@ public class PolicyEvaluator {
 		if (e.category() == null) {
 			missing.add("category");
 		}
+		if (e.currency() == null) {
+			missing.add("currency");
+		}
 		if (policy == null) {
 			missing.add("policy");
 		}
@@ -73,8 +76,7 @@ public class PolicyEvaluator {
 		List<Reason> reasons = new ArrayList<>();
 		boolean krw = "KRW".equalsIgnoreCase(e.currency());
 		if (!krw) {
-			reasons.add(new Reason(ReasonCode.FOREIGN_CURRENCY,
-					"외화 결제: " + ((e.currency() != null) ? e.currency() : "통화 미상")));
+			reasons.add(new Reason(ReasonCode.FOREIGN_CURRENCY, "외화 결제: " + e.currency()));
 		}
 		else if (amount.compareTo(policy.perItemLimitKrw()) > 0) {
 			reasons.add(new Reason(ReasonCode.OVER_LIMIT,

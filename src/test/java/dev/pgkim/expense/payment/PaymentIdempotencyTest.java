@@ -50,6 +50,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class PaymentIdempotencyTest {
 
+	private static final AtomicInteger SEQ = new AtomicInteger();
+
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 
 	@Autowired
@@ -144,7 +146,7 @@ class PaymentIdempotencyTest {
 
 	@Test
 	void doubleApprovalPaysOnlyOnce() throws Exception {
-		int amount = 300_000 + (int) (Math.random() * 90_000);
+		int amount = 300_000 + SEQ.incrementAndGet() * 10;
 		String merchant = "결제이중승인식당-" + UUID.randomUUID();
 		model.reply("""
 				{"amount":%d,"currency":"KRW","spentAt":"2026-12-04T19:00:00","merchant":"%s","category":"MEAL","attendees":["김철수"],"note":null}"""

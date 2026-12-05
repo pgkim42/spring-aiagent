@@ -3,11 +3,14 @@ package dev.pgkim.expense.assistant;
 import java.net.URI;
 
 import org.springframework.ai.agent.RunException;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(assignableTypes = AssistantController.class)
 class AssistantExceptionHandler {
 

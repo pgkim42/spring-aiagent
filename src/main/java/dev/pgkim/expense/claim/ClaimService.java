@@ -21,6 +21,8 @@ import dev.pgkim.expense.domain.EmployeeRepository;
 import dev.pgkim.expense.observability.ClaimMetrics;
 import dev.pgkim.expense.observability.PiiMasker;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.Agent;
@@ -39,6 +41,8 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @Service
 public class ClaimService {
+
+	private static final Logger log = LoggerFactory.getLogger(ClaimService.class);
 
 	private static final Duration STREAM_TIMEOUT = Duration.ofSeconds(120);
 
@@ -188,6 +192,11 @@ public class ClaimService {
 			failed(id);
 			finishQuietly(emitter, finished, "error", Map.of("type", "/problems/model-failure"));
 		}
+		catch (RuntimeException ex) {
+			log.warn("claim stream failed: {}", id, ex);
+			failed(id);
+			finishQuietly(emitter, finished, "error", Map.of("type", "/problems/model-failure"));
+		}
 		finally {
 			this.metrics.recordDuration(Duration.ofNanos(System.nanoTime() - started));
 		}
@@ -229,7 +238,7 @@ public class ClaimService {
 	private ClaimView complete(UUID id, ClaimDecision decision) {
 		Assessment assessment = decision.assessment();
 		this.claims.saveOutcome(id, decision.status(), assessment.extracted(), assessment.verdict(),
-				assessment.reasons(), decision.approvalQuestion());
+				assessment.reasons(), null);
 		this.claims.saveReviewNotes(id, decision.reviewNotes());
 		this.metrics.recordOutcome(decision.status());
 		return ClaimView.from(this.claims.findById(id).orElseThrow());
@@ -244,9 +253,11 @@ public class ClaimService {
 		return ClaimView.from(this.claims.findById(id).orElseThrow());
 	}
 
+	/** 접수 단계(RECEIVED)에 머문 청구만 FAILED로 바꾼다. 이미 결제·대기 등 결과가 기록된 청구는 덮어쓰지 않는다. */
 	private void failed(UUID id) {
-		this.claims.saveOutcome(id, ClaimStatus.FAILED, null, null, List.of(), null);
-		this.metrics.recordOutcome(ClaimStatus.FAILED);
+		if (this.claims.markFailed(id) > 0) {
+			this.metrics.recordOutcome(ClaimStatus.FAILED);
+		}
 	}
 
 	public Optional<ClaimView> find(String username, UUID id) {

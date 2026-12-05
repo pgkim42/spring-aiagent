@@ -86,6 +86,16 @@ class PolicyEvaluatorTest {
 		assertThat(a.reasons().get(0).message()).contains("spentAt");
 	}
 
+	@Test
+	void missingCurrencyNeedsInfo() {
+		Assessment a = eval(meal("30000", null, WEEKDAY_NOON, List.of("alice")), MEAL);
+
+		assertThat(a.verdict()).isEqualTo(Verdict.NEEDS_INFO);
+		assertThat(a.reasons()).hasSize(1);
+		assertThat(a.reasons().get(0).code()).isEqualTo(ReasonCode.MISSING_FIELD);
+		assertThat(a.reasons().get(0).message()).contains("currency");
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = { "", "  " })
 	void blankMerchantCountsAsMissing(String merchant) {
@@ -208,13 +218,6 @@ class PolicyEvaluatorTest {
 		Assessment a = eval(meal("999999", "USD", WEEKDAY_NOON, List.of("alice")), MEAL);
 
 		assertThat(a.verdict()).isEqualTo(Verdict.NEEDS_APPROVAL);
-		assertThat(codes(a)).containsExactly(ReasonCode.FOREIGN_CURRENCY);
-	}
-
-	@Test
-	void nullCurrencyIsForeign() {
-		Assessment a = eval(meal("1000", null, WEEKDAY_NOON, List.of("alice")), MEAL);
-
 		assertThat(codes(a)).containsExactly(ReasonCode.FOREIGN_CURRENCY);
 	}
 

@@ -25,7 +25,7 @@ final class ApprovalTestSupport {
 
 	/** 참석자가 있는 20만 원대 식비를 제출한다(OVER_LIMIT → NEEDS_APPROVAL). 응답 ResultActions를 돌려준다. */
 	static ResultActions submitMeal(MockMvc mvc, ScriptedChatModel model, String user) throws Exception {
-		int amount = 200_000 + SEQ.incrementAndGet() * 10 + (int) (Math.random() * 9);
+		int amount = 200_000 + SEQ.incrementAndGet() * 10;
 		String merchant = "승인테스트식당-" + UUID.randomUUID();
 		model.reply("""
 				{"amount":%d,"currency":"KRW","spentAt":"2026-12-04T19:00:00","merchant":"%s","category":"MEAL","attendees":["김철수"],"note":null}"""
