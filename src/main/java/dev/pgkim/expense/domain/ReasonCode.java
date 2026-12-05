@@ -1,0 +1,9 @@
+package dev.pgkim.expense.domain;
+
+/** 판정 사유 코드. */
+public enum ReasonCode {
+
+	MISSING_FIELD, FUTURE_DATE, LATE_SUBMISSION, MISSING_ATTENDEES, FOREIGN_CURRENCY, OVER_LIMIT, WEEKEND, LATE_NIGHT,
+	DUPLICATE_SUSPECTED
+
+}
