@@ -65,7 +65,7 @@ class ClaimApiTest {
 	@Test
 	void taxiIsAutoApproved() throws Exception {
 		model.reply("""
-				{"amount":12000,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"카카오T","category":"TAXI","attendees":[],"note":null}""");
+				{"amount":12100,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"카카오T 자동승인","category":"TAXI","attendees":[],"note":null}""");
 
 		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
@@ -80,7 +80,7 @@ class ClaimApiTest {
 	@Test
 	void expensiveMealNeedsApproval() throws Exception {
 		model.reply("""
-				{"amount":80000,"currency":"KRW","spentAt":"2026-12-04T12:30:00","merchant":"한식당","category":"MEAL","attendees":["김철수"],"note":null}""");
+				{"amount":80100,"currency":"KRW","spentAt":"2026-12-04T12:30:00","merchant":"한식당 한도초과","category":"MEAL","attendees":["김철수"],"note":null}""");
 
 		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
@@ -94,7 +94,7 @@ class ClaimApiTest {
 	@Test
 	void mealWithoutAttendeesNeedsInfo() throws Exception {
 		model.reply("""
-				{"amount":30000,"currency":"KRW","spentAt":"2026-12-04T12:30:00","merchant":"한식당","category":"MEAL","attendees":[],"note":null}""");
+				{"amount":30100,"currency":"KRW","spentAt":"2026-12-04T12:30:00","merchant":"한식당 참석자누락","category":"MEAL","attendees":[],"note":null}""");
 
 		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
@@ -132,7 +132,7 @@ class ClaimApiTest {
 	@Test
 	void onlyClaimantAndTheirManagerCanRead() throws Exception {
 		model.reply("""
-				{"amount":12000,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"카카오T","category":"TAXI","attendees":[],"note":null}""");
+				{"amount":12200,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"카카오T 조회권한","category":"TAXI","attendees":[],"note":null}""");
 		MvcResult created = submit("alice", "택시 영수증 visibility 12,000원");
 		assertThat(created.getResponse().getStatus()).isEqualTo(201);
 		String location = created.getResponse().getHeader("Location");
@@ -160,7 +160,7 @@ class ClaimApiTest {
 	@Test
 	void promptCarriesReferenceDateAndReceiptText() throws Exception {
 		model.reply("""
-				{"amount":12000,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"카카오T","category":"TAXI","attendees":[],"note":null}""");
+				{"amount":12300,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"카카오T 프롬프트","category":"TAXI","attendees":[],"note":null}""");
 		String receipt = "택시 영수증 prompt-check 12,000원";
 		assertThat(submit("alice", receipt).getResponse().getStatus()).isEqualTo(201);
 

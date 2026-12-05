@@ -1,8 +1,10 @@
 package dev.pgkim.expense.domain;
 
+import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,6 +25,11 @@ public class ClaimRepository {
 			@Nullable String memo, LocalDate referenceDate, @Nullable ExtractedExpense extracted,
 			@Nullable Verdict verdict, List<Reason> reasons, @Nullable String approvalQuestion,
 			@Nullable String decidedBy, @Nullable String decisionComment) {
+	}
+
+	/** 최근 신청 목록용 요약. 추출 전 청구는 금액·가맹점·사용 시각이 null이다. */
+	public record RecentClaim(UUID id, ClaimStatus status, @Nullable BigDecimal amount, @Nullable String merchant,
+			@Nullable LocalDateTime spentAt) {
 	}
 
 	private static final TypeReference<List<Reason>> REASONS = new TypeReference<>() {
@@ -83,6 +90,38 @@ public class ClaimRepository {
 		return this.jdbc.sql("update expense_claim set status = ?, updated_at = now() where id = ? and status = ?")
 			.params(to.name(), id, from.name())
 			.update();
+	}
+
+	/** 최근 신청 이력 한 건의 요약. */
+	public List<RecentClaim> findRecent(String employeeId, LocalDate since) {
+		return this.jdbc.sql("""
+				select id, status, (extracted->>'amount')::numeric as amount, extracted->>'merchant' as merchant,
+				       (extracted->>'spentAt')::timestamp as spent_at
+				from expense_claim
+				where employee_id = ? and reference_date >= ?
+				order by created_at desc
+				""")
+			.params(employeeId, since)
+			.query((rs, rowNum) -> new RecentClaim(rs.getObject("id", UUID.class),
+					ClaimStatus.valueOf(rs.getString("status")), rs.getBigDecimal("amount"), rs.getString("merchant"),
+					rs.getObject("spent_at", LocalDateTime.class)))
+			.list();
+	}
+
+	/** 같은 직원의 진행 중이거나 승인된 청구 중 금액·가맹점이 같고 사용 시각이 구간 안에 있는 것의 id. */
+	public List<UUID> findDuplicateCandidates(String employeeId, UUID excludeId, BigDecimal amount,
+			String normalizedMerchant, LocalDateTime from, LocalDateTime to) {
+		return this.jdbc.sql("""
+				select id from expense_claim
+				where employee_id = ? and id <> ?
+				  and status not in ('REJECTED', 'CANCELLED', 'FAILED')
+				  and (extracted->>'amount')::numeric = ?
+				  and (extracted->>'spentAt')::timestamp between ? and ?
+				  and lower(regexp_replace(extracted->>'merchant', '\\s', '', 'g')) = ?
+				""")
+			.params(employeeId, excludeId, amount, from, to, normalizedMerchant)
+			.query((rs, rowNum) -> rs.getObject("id", UUID.class))
+			.list();
 	}
 
 	private ClaimRow mapRow(ResultSet rs, int rowNum) throws SQLException {
