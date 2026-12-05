@@ -72,6 +72,7 @@ public class ApprovalService {
 		Assessment assessment = decision.assessment();
 		this.claims.saveOutcome(id, decision.status(), assessment.extracted(), assessment.verdict(),
 				assessment.reasons(), row.approvalQuestion());
+		this.claims.saveReviewNotes(id, decision.reviewNotes());
 		return ClaimView.from(this.claims.findById(id).orElseThrow());
 	}
 

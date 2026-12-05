@@ -230,6 +230,7 @@ public class ClaimService {
 		Assessment assessment = decision.assessment();
 		this.claims.saveOutcome(id, decision.status(), assessment.extracted(), assessment.verdict(),
 				assessment.reasons(), decision.approvalQuestion());
+		this.claims.saveReviewNotes(id, decision.reviewNotes());
 		this.metrics.recordOutcome(decision.status());
 		return ClaimView.from(this.claims.findById(id).orElseThrow());
 	}
@@ -238,6 +239,7 @@ public class ClaimService {
 		Assessment assessment = request.assessment();
 		this.claims.saveOutcome(id, ClaimStatus.PENDING_APPROVAL, assessment.extracted(), assessment.verdict(),
 				assessment.reasons(), request.question());
+		this.claims.saveReviewNotes(id, request.reviewNotes());
 		this.metrics.recordOutcome(ClaimStatus.PENDING_APPROVAL);
 		return ClaimView.from(this.claims.findById(id).orElseThrow());
 	}

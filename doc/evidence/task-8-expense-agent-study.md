@@ -1,0 +1,23 @@
+# Task 8 evidence: 대화형 경비 도우미(SessionFeature + JDBC 세션)
+
+- 구현 분담:
+  - Stage8Impl: V5, assistant 패키지, MyClaimsTools, `cancelPending`, application.yml, http
+  - Stage8Tests: AssistantSessionTest, AssistantToolsAuthorizationTest, 노트 07
+- 검증: `./gradlew test` → BUILD SUCCESSFUL, 24개 클래스 모두 failures=0 errors=0. 실패 없이 한 번에 통과했다.
+  - `AssistantSessionTest`
+    - 두 번째 프롬프트에 첫 질문과 답이 들어 있다.
+    - bob의 프롬프트에는 alice의 대화가 섞이지 않는다.
+    - `AI_SESSION_EVENT`에 대화가 저장된다.
+    - 카드번호 원문은 프롬프트에도 세션 테이블에도 없다.
+  - `AssistantToolsAuthorizationTest`
+    - carol이 alice의 건을 취소하려 하면 "찾을 수 없음"이 나오고 건은 PENDING_APPROVAL 그대로다.
+    - alice가 자기 건을 취소하면 CANCELLED가 되고 체크포인트가 삭제된다. 이후 bob의 승인은 409다.
+    - carol이 `getMyClaim`으로 alice의 건을 조회하면 "찾을 수 없음"이다.
+- 실제 표면 확인 방법: stage 10 작업과 섞이지 않도록 커밋 `aa7fbaa`(stage 8+9)를 `$TMPDIR/expense-qa`에 복제했다. 별도 Compose 프로젝트로 8081 포트에서 실제 모델(gpt-6-luna)을 붙여 실행했다.
+  - alice가 평양면옥 96,000원(참석 3명)을 신청하면 PENDING_APPROVAL이다. "내 승인 대기 중인 신청 알려줘"라고 물으면 그 1건(ID 앞 8자리, 금액, 일시)을 답한다.
+  - "그 평양면옥 건 취소해 줘"라고 하면 프롬프트 지시대로 바로 취소하지 않고 확인을 되묻는다. 확인하지 않았으므로 건은 PENDING_APPROVAL로 남는다.
+  - 새 건(을지면옥 72,000원)으로 "취소하고 싶어"를 보내면 확인을 되묻고, "응, 맞아. 취소해 줘"를 보내면 취소한다. 두 번째 메시지만으로 대상을 알아들어서 세션 맥락이 이어진다는 것을 확인했다. 결과는 CANCELLED이고, bob의 승인은 409, `agent_checkpoint` 행은 0개다.
+  - carol이 "내 신청 내역 보여줘"라고 하면 "최근 90일 내 신청 내역이 없습니다"라고 답한다. alice의 건이 보이지 않는다.
+  - `ai_session_event`에는 `assistant:alice` 14건, `assistant:carol` 4건이 있고 세션별로 분리돼 있다.
+- 정리: QA 서비스를 종료하고 `docker compose down -v`를 실행했다. `$TMPDIR/expense-qa`도 삭제했다.
+- 미검증: 같은 세션에 동시 요청이 들어올 때의 409(`/problems/session-busy`)는 결정적 테스트에서 재현하지 않았다. 매핑 코드만 있다.

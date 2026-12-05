@@ -1,0 +1,80 @@
+package dev.pgkim.expense.agent;
+
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import dev.pgkim.expense.TestClockConfiguration;
+import dev.pgkim.expense.TestModelConfiguration;
+import dev.pgkim.expense.TestcontainersConfiguration;
+
+import org.springframework.ai.agent.test.ScriptedChatModel;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/** 에이전트별 최소 권한: 추출 에이전트는 가맹점·내 이력 도구만, 정책 검토 에이전트는 정책 조회 도구만 모델에 노출한다. */
+@Import({ TestcontainersConfiguration.class, TestModelConfiguration.class, TestClockConfiguration.class })
+@ActiveProfiles("test")
+@SpringBootTest
+@AutoConfigureMockMvc
+class LeastPrivilegeTest {
+
+	@Autowired
+	TestModelConfiguration.ScriptedModels models;
+
+	@Autowired
+	MockMvc mvc;
+
+	ScriptedChatModel model;
+
+	@BeforeEach
+	void setUp() {
+		model = models.reset();
+	}
+
+	private static Set<String> toolNames(Prompt prompt) {
+		assertThat(prompt.getOptions()).isInstanceOf(ToolCallingChatOptions.class);
+		return ((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks()
+			.stream()
+			.map(cb -> cb.getToolDefinition().name())
+			.collect(Collectors.toSet());
+	}
+
+	@Test
+	void eachAgentSeesOnlyItsOwnTools() throws Exception {
+		String merchant = "최소권한택시-" + UUID.randomUUID();
+		model.reply("""
+				{"amount":14010,"currency":"KRW","spentAt":"2026-12-04T08:50:00","merchant":"%s","category":"TAXI","attendees":[],"note":null}"""
+			.formatted(merchant));
+
+		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"receiptText":"택시 영수증 %s 14,010원"}""".formatted(merchant)))
+			.andExpect(status().isCreated());
+
+		assertThat(model.getPrompts()).isNotEmpty();
+		assertThat(model.getPrompts().get(0)).satisfies(p -> assertThat(toolNames(p))
+			.containsExactlyInAnyOrder("lookupMerchant", "findMyRecentClaims"));
+
+		assertThat(models.reviewer().prompts()).isNotEmpty();
+		assertThat(models.reviewer().prompts().get(0))
+			.satisfies(p -> assertThat(toolNames(p)).containsExactly("lookupPolicy"));
+	}
+
+}

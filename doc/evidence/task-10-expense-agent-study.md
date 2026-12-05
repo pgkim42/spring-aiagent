@@ -1,0 +1,29 @@
+# Task 10 evidence: GraphAgent 멀티에이전트 재구성
+
+- 구현 분담:
+  - Stage10Graph: 그래프 전면 교체, review 패키지, PolicyTools, 검토 프롬프트, reviewNotes 저장과 노출
+  - Stage10Tests: 테스트 모델 라우팅(ReviewerModel), 신규 테스트 3종, ApprovalFlowTest 보강, 노트 09
+- 1차 검증: `./gradlew test`에서 2건이 실패했다.
+  - `ParallelReviewTest.reviewerFailureDoesNotBlockTheDecision`이 502를 냈다. 원인을 보려고 오케스트레이터가 `ClaimExceptionHandler`에 서버 로그를 추가했고, 로그에서 `NoSuchElementException: 'reviewNotes' element not found`를 찾았다. 저장소에 없는 키를 `get`으로 읽은 것이 원인이라 `getOrNull`로 바꿨다.
+  - `findPendingForManager`의 select 목록에 `review_notes`가 빠져 있었다(BadSqlGrammar). 컬럼을 추가했다.
+- 2차 검증: `./gradlew test` → 27개 클래스 모두 failures=0 errors=0. 병렬 실행이 들어갔으므로 `--rerun`을 2회 더 돌렸고 모두 BUILD SUCCESSFUL이었다.
+  - `RequiredBranchesPolicyTest`: 대기, 둘 다 성공, 선택 갈래 실패, 필수 갈래 실패, `select(branches, true)` 시간 초과 두 경우, `withTimeout`을 모두 확인했다.
+  - `ParallelReviewTest` 5/5
+    - 감사 경로에 `review[policy]`와 `review[duplicate]`가 남는다.
+    - 검토 에이전트가 실패해도 결과는 PAID이고 `reviewNotes`는 null이다.
+    - 승인 질문에 검토 의견이 들어간다.
+    - 검토 에이전트 프롬프트에 카드번호 원문이 없다.
+    - 중복 탐지가 유지된다.
+  - `LeastPrivilegeTest`: 추출 에이전트에는 {lookupMerchant, findMyRecentClaims}, 검토 에이전트에는 {lookupPolicy}만 노출된다.
+  - `ApprovalFlowTest.resumeDoesNotRerunTheParallelReview`: 재개 후 검토 에이전트의 프롬프트 수가 그대로다.
+  - 기존 REST·상태·결제·권한 테스트는 수정 없이 통과했다. 내부 구조에 묶인 단언 변경도 없었다.
+- eval 비교(`./gradlew llmTest --tests '*ExtractionEvalLlmTest'`, 8분 44초): 금액 1.000, 판정 1.000, FAILED 0. 지연은 17.3초(이전 9.3초·8.0초), 토큰은 2,877 / 214(이전 1,520 / 99)로 늘었다. 노트 09에 표로 정리했다.
+- 실제 표면(`bootRun`, gpt-6-luna):
+  - carol이 쿠팡 사무용품 64,500원을 신청하면 PAID인데 `reviewNotes`가 null이었다. 선택 갈래가 기록 없이 빠진 것이다.
+    - 원인이 로그에 남지 않았다. `RequiredBranchesPolicy`가 선택 갈래를 제외할 때 실패 원인이나 시간 초과를 WARN으로 남기도록 보정했다.
+    - 같은 유형인 쿠팡 58,300원과 카카오T 21,600원을 다시 신청하니 둘 다 PAID였고 실제 검토 의견이 붙었다. WARN 로그는 없었다. 첫 null의 원인은 일시적 실패로 추정하며, 확인되지 않았다.
+  - carol이 한우명가 210,000원을 신청하면 PENDING_APPROVAL(OVER_LIMIT)이고, 검토 의견에 규정 요약과 우려 2건이 담긴다. 승인 질문에도 "정책 검토 의견(참고용)"이 들어간다. bob이 승인하면 PAID다.
+  - 해당 run의 감사 경로는 `extract`, `review[duplicate]`, `review[policy]`다.
+- 미검증:
+  - 라이브러리가 30초가 지난 뒤 실제로 시간 초과를 일으키는 경로는 확인하지 않았다. 판단 로직만 `select(branches, true)` 단위 테스트로 확인했다.
+  - 첫 `reviewNotes: null`의 원인은 확인하지 못했다.

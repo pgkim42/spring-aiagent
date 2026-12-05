@@ -106,4 +106,16 @@ class ApprovalFlowTest {
 		assertThat(model.getPrompts()).hasSize(before);
 	}
 
+	@Test
+	void resumeDoesNotRerunTheParallelReview() throws Exception {
+		UUID id = idOf(submitMeal(mvc, model, "alice").andExpect(status().isCreated()));
+		int before = models.reviewer().prompts().size();
+		assertThat(before).isPositive();
+
+		decide(mvc, "bob", id, true, "ok").andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("PAID"));
+
+		assertThat(models.reviewer().prompts()).hasSize(before);
+	}
+
 }

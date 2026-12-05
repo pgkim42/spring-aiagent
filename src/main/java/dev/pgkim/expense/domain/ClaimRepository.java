@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import dev.pgkim.expense.agent.review.PolicyNotes;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -24,7 +25,7 @@ public class ClaimRepository {
 	public record ClaimRow(UUID id, String sessionId, String employeeId, ClaimStatus status, String receiptText,
 			@Nullable String memo, LocalDate referenceDate, @Nullable ExtractedExpense extracted,
 			@Nullable Verdict verdict, List<Reason> reasons, @Nullable String approvalQuestion,
-			@Nullable String decidedBy, @Nullable String decisionComment) {
+			@Nullable String decidedBy, @Nullable String decisionComment, @Nullable PolicyNotes reviewNotes) {
 	}
 
 	/** 최근 신청 목록용 요약. 추출 전 청구는 금액·가맹점·사용 시각이 null이다. */
@@ -58,7 +59,7 @@ public class ClaimRepository {
 		return this.jdbc.sql("""
 				select id, session_id, employee_id, status, receipt_text, memo, reference_date,
 				       extracted::text as extracted, verdict, reasons::text as reasons,
-				       approval_question, decided_by, decision_comment
+				       approval_question, decided_by, decision_comment, review_notes::text as review_notes
 				from expense_claim where id = ?
 				""").param(id).query(this::mapRow).optional();
 	}
@@ -82,6 +83,13 @@ public class ClaimRepository {
 			.params(status.name(), (extracted != null) ? this.jsonMapper.writeValueAsString(extracted) : null,
 					(verdict != null) ? verdict.name() : null, this.jsonMapper.writeValueAsString(reasons),
 					approvalQuestion, id)
+			.update();
+	}
+
+	/** 정책 검토 의견을 저장한다. null이면 지운다. 판정과 무관한 참고 정보다. */
+	public void saveReviewNotes(UUID id, @Nullable PolicyNotes notes) {
+		this.jdbc.sql("update expense_claim set review_notes = ?::jsonb, updated_at = now() where id = ?")
+			.params((notes != null) ? this.jsonMapper.writeValueAsString(notes) : null, id)
 			.update();
 	}
 
@@ -127,7 +135,7 @@ public class ClaimRepository {
 		return this.jdbc.sql("""
 				select c.id, c.session_id, c.employee_id, c.status, c.receipt_text, c.memo, c.reference_date,
 				       c.extracted::text as extracted, c.verdict, c.reasons::text as reasons,
-				       c.approval_question, c.decided_by, c.decision_comment
+				       c.approval_question, c.decided_by, c.decision_comment, c.review_notes::text as review_notes
 				from expense_claim c join employee e on e.id = c.employee_id
 				where c.status = ? and e.manager_id = ?
 				order by c.created_at
@@ -170,13 +178,15 @@ public class ClaimRepository {
 		String extractedJson = rs.getString("extracted");
 		String reasonsJson = rs.getString("reasons");
 		String verdict = rs.getString("verdict");
+		String notesJson = rs.getString("review_notes");
 		return new ClaimRow(rs.getObject("id", UUID.class), rs.getString("session_id"), rs.getString("employee_id"),
 				ClaimStatus.valueOf(rs.getString("status")), rs.getString("receipt_text"), rs.getString("memo"),
 				rs.getObject("reference_date", LocalDate.class),
 				(extractedJson != null) ? this.jsonMapper.readValue(extractedJson, ExtractedExpense.class) : null,
 				(verdict != null) ? Verdict.valueOf(verdict) : null,
 				(reasonsJson != null) ? this.jsonMapper.readValue(reasonsJson, REASONS) : List.of(),
-				rs.getString("approval_question"), rs.getString("decided_by"), rs.getString("decision_comment"));
+				rs.getString("approval_question"), rs.getString("decided_by"), rs.getString("decision_comment"),
+				(notesJson != null) ? this.jsonMapper.readValue(notesJson, PolicyNotes.class) : null);
 	}
 
 }
