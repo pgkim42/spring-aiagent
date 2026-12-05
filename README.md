@@ -1,6 +1,30 @@
-# 법인카드 경비 정산 에이전트 (spring-ai-agent 학습 프로젝트)
+# 법인카드 경비 정산 에이전트
 
-직원이 영수증 텍스트를 올리면 에이전트가 금액, 가맹점, 일시, 카테고리, 참석자를 추출합니다. 판정은 회사 규정에 따라 결정적 코드(`PolicyEvaluator`)가 내립니다. 한도 안의 건은 바로 지급하고, 한도를 넘는 건은 팀장 승인을 기다리게 멈췄다가 승인되면 이어서 지급합니다. Spring AI 2.1과 spring-ai-agent 0.8의 `ChatClientAgent` → `ModelGraphAgent` → `GraphAgent`를 한 단계씩 바꿔 가며 배웁니다. 사람 승인(interrupt/resume), JDBC 체크포인트, 멱등 결제, PII 마스킹, 감사 추적, 세션 대화, 실제 모델 평가, 병렬 서브에이전트도 함께 다룹니다. LLM은 판정을 내리지 않고, 호출자 신원은 도구 인자가 아니라 실행 컨텍스트(`CALLER`)에서만 읽습니다.
+Spring AI 2.1과 [spring-ai-agent](https://github.com/spring-projects-experimental/spring-ai-agent) 0.8로 "돈이 오가는 업무 에이전트"를 처음부터 끝까지 만들어 보는 학습 프로젝트입니다.
+
+직원이 영수증 텍스트를 올리면 에이전트가 금액, 가맹점, 일시, 카테고리, 참석자를 추출합니다. 판정은 LLM이 아니라 회사 규정을 코드로 옮긴 `PolicyEvaluator`가 내립니다. 한도 안의 건은 바로 지급하고 한도를 넘는 건은 팀장 승인을 기다리며 멈췄다가 승인되면 이어서 지급합니다.
+
+**왜 이 예제인가.** 경비 정산은 작지만 실무 에이전트가 부딪히는 문제가 거의 다 들어 있습니다. 모델 출력은 믿을 수 없고 사람이 중간에 끼어듭니다. 서버가 재시작돼도 승인 대기는 이어져야 하며 결제는 정확히 한 번만 일어나야 합니다. 카드번호 같은 개인정보는 저장되거나 모델로 나가면 안 됩니다. 이 저장소는 그 문제를 단계별 커밋과 학습 노트로 하나씩 풀어 갑니다.
+
+**배우는 것**
+
+- `ChatClientAgent` → `ModelGraphAgent` → `GraphAgent`로 에이전트 구조를 한 단계씩 바꾸기
+- LLM은 추출만 하고 판정·권한은 결정적 코드가 맡는 설계, 호출자 신원은 도구 인자가 아니라 실행 컨텍스트(`CALLER`)에서만 읽기
+- 사람 승인(interrupt/resume)과 JDBC 체크포인트, 멱등 결제
+- PII 마스킹, 감사 추적, 메트릭, SSE 진행 스트리밍
+- 세션 기반 대화형 도우미, 실제 모델 평가 하네스, 병렬 서브에이전트와 장애 격리
+
+## 빠른 시작
+
+준비물은 JDK 25, Docker(Docker Desktop 또는 Colima), OpenAI 호환 모델 엔드포인트입니다. 자세한 설명은 [실행 방법](#실행-방법)에 있습니다.
+
+```bash
+cp .env.example .env        # 키와 모델 이름을 채웁니다
+set -a && . ./.env && set +a
+./gradlew bootRun           # PostgreSQL 17 컨테이너도 함께 뜹니다
+```
+
+브라우저에서 <http://localhost:8080/>을 열고 alice / `pass`로 로그인합니다. 샘플 영수증 버튼을 눌러 신청하고 bob으로 다시 로그인해 승인함에서 승인해 보세요. 화면 사용법은 [화면으로 써 보기](#화면으로-써-보기)에 있습니다.
 
 ## 최종 구조
 
@@ -27,7 +51,7 @@ flowchart LR
     APR["POST /api/approvals/{id}"] -. resume .-> managerApproval
 ```
 
-`ClaimAgentFactory`가 그래프를 조립합니다. 정책 검토 의견(`reviewNotes`)은 승인 질문에 참고용으로만 들어가고 판정에는 쓰이지 않습니다. 정책 검토가 실패하면 그 갈래만 빠지고, 판정과 지급은 그대로 진행됩니다.
+`ClaimAgentFactory`가 그래프를 조립합니다. 정책 검토 의견(`reviewNotes`)은 승인 질문에 참고용으로만 들어가고 판정에는 쓰이지 않습니다. 정책 검토가 실패하면 그 갈래만 빠지고 판정과 지급은 그대로 진행됩니다.
 
 ## 실행 방법
 
@@ -35,16 +59,39 @@ flowchart LR
 
 - **JDK 25**: `.sdkmanrc`에 `java=25.0.5.1+2-tem`이 있습니다. SDKMAN을 쓰면 `sdk env install` 후 `sdk env`로 맞춥니다.
 - **Docker**: Docker Desktop이나 Colima. `bootRun`은 Spring Boot Docker Compose 지원으로 `compose.yaml`의 PostgreSQL 17을 자동으로 띄웁니다. 테스트는 Testcontainers를 씁니다. Colima 소켓(`~/.colima/default/docker.sock`)은 `build.gradle.kts`가 자동으로 찾습니다.
-- **OpenAI 호환 모델 엔드포인트**: 기본값은 로컬 CLIProxyAPI `http://localhost:8317/v1`(Responses API)입니다. 다른 엔드포인트를 쓰려면 `spring.ai.openai.base-url`을 바꿉니다.
+- **OpenAI 호환 모델 엔드포인트**: OpenAI API 형식을 따르는 엔드포인트라면 무엇이든 씁니다. 기본값은 작성자가 쓴 로컬 프록시 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)의 `http://localhost:8317/v1`(Responses API)입니다. 아래 [모델 엔드포인트 바꾸기](#모델-엔드포인트-바꾸기)처럼 환경 변수로 바꿉니다.
 
 ### 환경 변수
 
-프로젝트 루트에 `.env`를 만듭니다. 이 파일은 git에서 제외됩니다. 키는 절대 커밋하지 마세요.
+프로젝트 루트에 `.env`를 만듭니다(`.env.example`을 복사하면 됩니다). 이 파일은 git에서 제외됩니다. 키는 절대 커밋하지 마세요.
 
 ```dotenv
 CLIPROXY_API_KEY=발급받은-키
 EXPENSE_AGENT_MODEL=gpt-6-luna
 ```
+
+`CLIPROXY_API_KEY`는 이름과 달리 어떤 엔드포인트의 API 키든 넣는 자리입니다(`spring.ai.openai.api-key`로 연결됩니다). `EXPENSE_AGENT_MODEL`의 `gpt-6-luna`는 작성자 환경의 예시 값이므로, 쓰는 엔드포인트가 제공하는 모델 이름으로 바꾸세요.
+
+### 모델 엔드포인트 바꾸기
+
+모델 연결은 `src/main/resources/application.yml`의 `spring.ai.openai.*` 설정이 정합니다. 코드를 고치지 않고 `.env`에 Spring Boot 환경 변수를 더해 덮어쓸 수 있습니다.
+
+| 환경 변수 | 설정 키 | 기본값 | 용도 |
+| --- | --- | --- | --- |
+| `SPRING_AI_OPENAI_BASE_URL` | `spring.ai.openai.base-url` | `http://localhost:8317/v1` | 엔드포인트 주소(`/v1`까지 포함) |
+| `CLIPROXY_API_KEY` | `spring.ai.openai.api-key` | 없음 | API 키 |
+| `EXPENSE_AGENT_MODEL` | `spring.ai.openai.chat.model`, `spring.ai.openai.responses.model` | 없음 | 모델 이름 |
+| `SPRING_AI_OPENAI_CHAT_API` | `spring.ai.openai.chat.api` | `responses` | `responses` 또는 `chat-completions`. 엔드포인트가 Responses API를 지원하지 않으면 `chat-completions`로 바꿉니다. |
+
+```dotenv
+# 예: 다른 OpenAI 호환 엔드포인트를 Chat Completions 모드로 쓰기
+SPRING_AI_OPENAI_BASE_URL=https://example.com/v1
+SPRING_AI_OPENAI_CHAT_API=chat-completions
+CLIPROXY_API_KEY=발급받은-키
+EXPENSE_AGENT_MODEL=사용할-모델-이름
+```
+
+`./gradlew llmTest`도 같은 `.env`를 읽습니다. 작성자는 CLIProxyAPI와 `gpt-6-luna`로만 실행해 보았습니다(두 API 모드 모두). 다른 엔드포인트와 모델에서는 도구 호출과 구조화 출력의 품질이 다를 수 있으니, 바꾼 뒤에는 `ModelConnectivityLlmTest`로 먼저 연결을 확인하세요.
 
 ### 서버 실행
 
@@ -72,7 +119,7 @@ curl -s localhost:8080/actuator/health   # {"status":"UP"...}
 3. 로그아웃하고 bob으로 로그인합니다. **승인함** 탭(팀장에게만 보임)에서 고액 회식 건을 승인하거나 반려합니다.
 4. 다시 alice로 로그인합니다. **도우미** 탭에서 "내 승인 대기 건 알려줘", "그 건 취소해 줘"처럼 대화합니다.
 
-화면은 `src/main/resources/static/`의 HTML/CSS/JS 세 파일이며, 빌드 도구 없이 위 REST API만 HTTP Basic으로 부릅니다. 자격 증명은 그 브라우저 탭의 `sessionStorage`에만 둡니다.
+화면은 `src/main/resources/static/`의 HTML/CSS/JS 세 파일입니다. 빌드 도구 없이 위 REST API만 HTTP Basic으로 부릅니다. 자격 증명은 그 브라우저 탭의 `sessionStorage`에만 둡니다.
 
 요청 예시는 `http/claims.http`, `http/approvals.http`, `http/assistant.http`에 있습니다.
 
@@ -102,8 +149,8 @@ curl -s -u alice:pass -H 'content-type: application/json' \
 
 | 명령 | 내용 |
 | --- | --- |
-| `./gradlew test` | 결정적 테스트만 돌립니다. 모델은 `TestModelConfiguration`의 스크립트 모델로 대체하고, 시계는 2026-12-05T10:00 Asia/Seoul로 고정합니다. DB는 Testcontainers PostgreSQL입니다. 네트워크·LLM 호출과 sleep이 없고, `llm` 태그는 제외합니다. |
-| `./gradlew llmTest` | `@Tag("llm")` 테스트만 실제 모델로 돌립니다. `.env`를 읽고, `-Deval.*`와 `-Dspring.ai.*` 시스템 속성을 넘깁니다. |
+| `./gradlew test` | 결정적 테스트만 돌립니다. 모델은 `TestModelConfiguration`의 스크립트 모델로 대체하고 시계는 2026-12-05T10:00 Asia/Seoul로 고정합니다. DB는 Testcontainers PostgreSQL입니다. 네트워크·LLM 호출과 sleep이 없고, `llm` 태그는 제외합니다. |
+| `./gradlew llmTest` | `@Tag("llm")` 테스트만 실제 모델로 돌립니다. `.env`를 읽고 `-Deval.*`와 `-Dspring.ai.*` 시스템 속성을 넘깁니다. |
 | `./gradlew llmTest --tests '*ExtractionEvalLlmTest'` | 30건 평가셋으로 추출과 판정 정확도를 잽니다(약 5~9분). 보고서는 `build/reports/llm-eval/summary.md`에 생깁니다. `-Deval.repeat=3`, `-Deval.minAmountAccuracy=0.95` 같은 옵션이 있습니다. |
 | `./gradlew llmTest --tests '*ModelConnectivityLlmTest'` | 모델 연결 스파이크입니다. `-Dspring.ai.openai.chat.api=chat-completions`로 다른 API 모드도 확인할 수 있습니다. |
 
@@ -126,7 +173,7 @@ curl -s -u alice:pass -H 'content-type: application/json' \
 
 ## 이 프로젝트가 일부러 하지 않은 것과 운영에 필요한 것
 
-학습 범위를 좁히려고 빼 둔 것들입니다. 운영 서비스라면 아래 항목이 필요합니다.
+학습 범위를 좁히려고 빼 둔 항목입니다. 운영 서비스라면 아래 항목이 필요합니다.
 
 - [ ] **OCR**: 영수증 이미지가 아니라 텍스트만 받습니다. 운영에서는 이미지 OCR이나 멀티모달 입력, 원본 보관이 필요합니다.
 - [ ] **승인 기한 에스컬레이션**: 승인 대기 건은 기한 없이 멈춰 있습니다. 일정 시간이 지나면 상위 팀장에게 넘기는 스케줄러가 필요합니다.
@@ -134,5 +181,13 @@ curl -s -u alice:pass -H 'content-type: application/json' \
 - [ ] **`requiresConfirmation`**: 도우미의 취소 확인은 시스템 프롬프트 지시에 의존합니다. 도구 수준의 확인(`@Tool(requiresConfirmation = true)`)으로 강제하지 않았습니다.
 - [ ] **A2A 공개**: 에이전트를 A2A 등 외부 에이전트 프로토콜로 공개하지 않습니다.
 - [ ] **다중 테넌트**: 회사 하나, 정책표 하나, 메모리 사용자만 다룹니다. 테넌트 격리, 실제 IdP 연동, 정책 버전 관리가 없습니다.
-- [ ] **outbox**: 결제 요청은 멱등 키로 중복만 막고, DB 상태 변경과 외부 호출을 outbox로 묶지 않았습니다. 지급 직후 크래시가 나면 DECIDING에 남을 수 있고, 이를 복구하는 경로와 FAILED 건 재시도 API도 없습니다.
+- [ ] **outbox**: 결제 요청은 멱등 키로 중복만 막을 뿐 DB 상태 변경과 외부 호출을 outbox로 묶지 않았습니다. 지급 직후 크래시가 나면 DECIDING에 남을 수 있고, 이를 복구하는 경로와 FAILED 건 재시도 API도 없습니다.
 - [ ] **병렬 검토 시간 초과의 실제 발동**: 30초 타임아웃의 선택 로직은 단위 테스트로만 확인했습니다. 실제 시간이 지나서 발동하는 경로는 검증하지 않았습니다.
+
+## 저장소에 없는 것
+
+`doc/evidence/`는 각 단계를 실행하며 남긴 검증 기록입니다. 기록에 나오는 작업 계획서와 진행 원장은 에이전트 작업 도구가 만든 내부 파일이라 공개하지 않았습니다.
+
+## 라이선스
+
+라이선스 파일을 두지 않았습니다. 학습 목적으로 읽고 로컬에서 실행해 보는 것은 자유롭게 하셔도 됩니다. 다만 라이선스가 없는 코드는 기본 저작권 규정을 따르므로 코드를 다른 프로젝트에 가져다 쓰거나 재배포하려면 먼저 작성자에게 문의해 주세요.
