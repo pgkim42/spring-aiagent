@@ -51,4 +51,29 @@ class SecurityConfigTest {
 		assertThat(status).isNotIn(401, 403);
 	}
 
+	@Test
+	void uiFilesArePublic() throws Exception {
+		mvc.perform(get("/index.html")).andExpect(
+				org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+		mvc.perform(get("/ui/app.js")).andExpect(
+				org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+		mvc.perform(get("/ui/app.css")).andExpect(
+				org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+	}
+
+	@Test
+	void otherStaticPathsStayDenied() throws Exception {
+		mvc.perform(get("/secret.txt")).andExpect(
+				org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnauthorized());
+	}
+
+	@Test
+	void xhrLoginFailureHasNoBrowserChallenge() throws Exception {
+		// 화면은 이 헤더를 보내 브라우저 기본 로그인 팝업 없이 401을 직접 처리한다.
+		var response = mvc.perform(get("/api/claims").with(httpBasic("alice", "wrong"))
+				.header("X-Requested-With", "XMLHttpRequest")).andReturn().getResponse();
+		assertThat(response.getStatus()).isEqualTo(401);
+		assertThat(response.getHeader("WWW-Authenticate")).isNull();
+	}
+
 }

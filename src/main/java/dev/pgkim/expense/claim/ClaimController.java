@@ -2,7 +2,10 @@ package dev.pgkim.expense.claim;
 
 import java.net.URI;
 import java.security.Principal;
+import java.util.List;
 import java.util.UUID;
+
+import dev.pgkim.expense.domain.ClaimRepository.RecentClaim;
 
 import jakarta.validation.Valid;
 
@@ -24,6 +27,11 @@ class ClaimController {
 
 	ClaimController(ClaimService service) {
 		this.service = service;
+	}
+
+	@GetMapping
+	List<RecentClaim> list(Principal principal) {
+		return this.service.recent(principal.getName());
 	}
 
 	@PostMapping

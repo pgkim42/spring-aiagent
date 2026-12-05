@@ -26,6 +26,10 @@ Content-Type: application/json
 	client.global.set("claimId", response.body.id);
 %}
 
+### 내 신청 목록 (alice, 최근 90일)
+GET http://localhost:8080/api/claims
+Authorization: Basic alice pass
+
 ### 청구 조회 (alice, 본인) - 200
 GET http://localhost:8080/api/claims/{{claimId}}
 Authorization: Basic alice pass

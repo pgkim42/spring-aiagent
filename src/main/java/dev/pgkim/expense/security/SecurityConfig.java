@@ -45,6 +45,8 @@ public class SecurityConfig {
 						// 오류 디스패치(/error)를 막으면 404/409 같은 실제 상태가 403으로 덮인다.
 						.requestMatchers("/error").permitAll()
 						.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+						// 화면 파일(정적 HTML/JS/CSS)은 공개한다. 데이터는 화면이 /api를 Basic 인증으로 부를 때만 나간다.
+						.requestMatchers("/", "/index.html", "/ui/**").permitAll()
 						.requestMatchers("/api/approvals/**").hasRole("MANAGER")
 						.requestMatchers("/actuator/**").hasRole("MANAGER")
 						.requestMatchers("/api/**").authenticated()

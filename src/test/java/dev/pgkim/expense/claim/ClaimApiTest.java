@@ -145,6 +145,23 @@ class ClaimApiTest {
 	}
 
 	@Test
+	void listShowsOnlyMyOwnClaims() throws Exception {
+		model.reply("""
+				{"amount":12300,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"카카오T 목록조회","category":"TAXI","attendees":[],"note":null}""");
+		MvcResult created = submit("alice", "택시 영수증 my-list 12,300원");
+		assertThat(created.getResponse().getStatus()).isEqualTo(201);
+		String id = created.getResponse().getHeader("Location").substring("/api/claims/".length());
+
+		mvc.perform(get("/api/claims").with(httpBasic("alice", "pass")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[?(@.id == '%s')].merchant", id).value("카카오T 목록조회"))
+			.andExpect(jsonPath("$[?(@.id == '%s')].status", id).value("PAID"));
+		mvc.perform(get("/api/claims").with(httpBasic("carol", "pass")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[?(@.id == '%s')]", id).isEmpty());
+	}
+
+	@Test
 	void missingClaimIsNotFound() throws Exception {
 		mvc.perform(get("/api/claims/00000000-0000-0000-0000-000000000000").with(httpBasic("alice", "pass")))
 			.andExpect(status().isNotFound());

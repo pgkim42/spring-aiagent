@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ko">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="light dark">
+	<title>경비 정산 에이전트</title>
+	<link rel="stylesheet" href="/ui/app.css">
+	<script src="/ui/app.js" defer></script>
+</head>
+<body>
+<header class="topbar">
+	<h1 class="brand">경비 정산 에이전트</h1>
+	<div class="session" id="session" hidden>
+		<span><strong id="session-user"></strong>(으)로 로그인</span>
+		<button type="button" class="btn btn-quiet" id="logout">로그아웃</button>
+	</div>
+</header>
+
+<main>
+	<!-- 로그인 -->
+	<section class="login panel" id="login-view" aria-labelledby="login-title">
+		<h2 id="login-title">로그인</h2>
+		<p class="muted">학습용 계정입니다. 비밀번호는 모두 <code>pass</code>입니다.</p>
+		<form id="login-form" class="stack">
+			<fieldset class="users">
+				<legend>사용자</legend>
+				<label class="user-option"><input type="radio" name="username" value="alice" checked><span><strong>alice</strong> 직원 · 팀장 bob</span></label>
+				<label class="user-option"><input type="radio" name="username" value="carol"><span><strong>carol</strong> 직원 · 팀장 bob</span></label>
+				<label class="user-option"><input type="radio" name="username" value="bob"><span><strong>bob</strong> 팀장 · alice, carol 승인</span></label>
+				<label class="user-option"><input type="radio" name="username" value="dave"><span><strong>dave</strong> 팀장 · bob 승인</span></label>
+			</fieldset>
+			<label class="field">비밀번호
+				<input type="password" name="password" value="pass" autocomplete="current-password" required>
+			</label>
+			<p class="message error" id="login-error" role="alert" hidden></p>
+			<button type="submit" class="btn btn-primary" id="login-submit"><span class="label">로그인</span></button>
+		</form>
+	</section>
+
+	<!-- 로그인 후 -->
+	<div id="app-view" hidden>
+		<nav class="tabs" role="tablist" aria-label="화면">
+			<button type="button" role="tab" id="tab-claims" aria-controls="panel-claims" aria-selected="true">내 신청</button>
+			<button type="button" role="tab" id="tab-approvals" aria-controls="panel-approvals" aria-selected="false" hidden>승인함 <span class="count" id="approval-count"></span></button>
+			<button type="button" role="tab" id="tab-assistant" aria-controls="panel-assistant" aria-selected="false">도우미</button>
+		</nav>
+
+		<!-- 내 신청 -->
+		<section class="tab-panel" id="panel-claims" role="tabpanel" aria-labelledby="tab-claims">
+			<div class="columns">
+				<div class="stack">
+					<form class="panel stack" id="claim-form">
+						<h2>새 신청</h2>
+						<div class="samples" aria-label="샘플 영수증">
+							<span class="muted">샘플:</span>
+							<button type="button" class="chip-btn" data-sample="taxi">택시(자동 승인)</button>
+							<button type="button" class="chip-btn" data-sample="dinner">고액 회식(승인 필요)</button>
+							<button type="button" class="chip-btn" data-sample="lunch">참석자 없는 식사(정보 필요)</button>
+							<button type="button" class="chip-btn" data-sample="card">카드번호 포함(마스킹)</button>
+						</div>
+						<label class="field">영수증 텍스트
+							<textarea name="receiptText" rows="4" maxlength="4000" required placeholder="예: 카카오T 택시 2026-12-04 08:10 판교역→본사 결제 18,500원"></textarea>
+						</label>
+						<label class="field"><span>메모 <span class="muted">(참석자, 목적)</span></span>
+							<input type="text" name="memo" maxlength="500" placeholder="예: 팀 회식, 참석: 김철수, 이영희">
+						</label>
+						<label class="check"><input type="checkbox" name="stream" checked> 처리 과정 실시간으로 보기(SSE)</label>
+						<p class="message error" id="claim-error" role="alert" hidden></p>
+						<button type="submit" class="btn btn-primary" id="claim-submit"><span class="label">신청하기</span><span class="spinner" aria-hidden="true"></span></button>
+					</form>
+
+					<section class="panel stack" id="progress" hidden aria-live="polite">
+						<h2>처리 과정</h2>
+						<ol class="events" id="progress-events"></ol>
+						<details>
+							<summary>모델 출력 원문</summary>
+							<pre class="model-text" id="progress-text"></pre>
+						</details>
+					</section>
+
+					<section class="panel stack" id="claim-detail" hidden aria-live="polite"></section>
+				</div>
+
+				<section class="panel stack" aria-labelledby="claims-title">
+					<div class="row-between">
+						<h2 id="claims-title">내 신청 목록 <span class="muted small">최근 90일</span></h2>
+						<button type="button" class="btn btn-quiet" id="claims-refresh">새로고침</button>
+					</div>
+					<div id="claims-list"></div>
+				</section>
+			</div>
+		</section>
+
+		<!-- 승인함 -->
+		<section class="tab-panel" id="panel-approvals" role="tabpanel" aria-labelledby="tab-approvals" hidden>
+			<div class="row-between">
+				<h2>승인 대기</h2>
+				<button type="button" class="btn btn-quiet" id="approvals-refresh">새로고침</button>
+			</div>
+			<p class="message" id="approval-notice" role="status" hidden></p>
+			<div id="approvals-list" class="stack"></div>
+		</section>
+
+		<!-- 도우미 -->
+		<section class="tab-panel" id="panel-assistant" role="tabpanel" aria-labelledby="tab-assistant" hidden>
+			<div class="panel chat">
+				<h2>경비 도우미</h2>
+				<p class="muted">내 신청을 묻거나 승인 대기 건 취소를 부탁할 수 있습니다. 대화는 서버 세션에 저장됩니다.</p>
+				<ol class="chat-log" id="chat-log" aria-live="polite"></ol>
+				<form id="chat-form" class="chat-input">
+					<label class="sr-only" for="chat-message">메시지</label>
+					<textarea id="chat-message" name="message" rows="2" maxlength="2000" required placeholder="예: 내 승인 대기 건 알려줘 (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
+					<button type="submit" class="btn btn-primary" id="chat-submit"><span class="label">보내기</span><span class="spinner" aria-hidden="true"></span></button>
+				</form>
+				<p class="message error" id="chat-error" role="alert" hidden></p>
+			</div>
+		</section>
+	</div>
+</main>
+</body>
+</html>

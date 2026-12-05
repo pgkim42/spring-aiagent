@@ -63,6 +63,17 @@ curl -s localhost:8080/actuator/health   # {"status":"UP"...}
 | bob | MANAGER | dave |
 | dave | MANAGER | 없음 |
 
+### 화면으로 써 보기
+
+서버를 띄운 뒤 브라우저에서 <http://localhost:8080/>을 엽니다. 콘솔 없이 클릭만으로 전체 흐름을 따라갈 수 있습니다.
+
+1. alice로 로그인합니다. **내 신청** 탭에서 샘플 버튼(택시, 고액 회식, 참석자 없는 식사, 카드번호 포함)을 누르고 신청합니다. "처리 과정 실시간으로 보기"를 켜 두면 SSE로 노드 진행, 도구 호출, 모델 출력이 흐릅니다.
+2. 결과 패널에서 추출 값, 결정적 판정 사유, 정책 검토 에이전트 의견을 봅니다. 오른쪽 목록에서 지난 신청을 눌러 다시 볼 수 있습니다.
+3. 로그아웃하고 bob으로 로그인합니다. **승인함** 탭(팀장에게만 보임)에서 고액 회식 건을 승인하거나 반려합니다.
+4. 다시 alice로 로그인합니다. **도우미** 탭에서 "내 승인 대기 건 알려줘", "그 건 취소해 줘"처럼 대화합니다.
+
+화면은 `src/main/resources/static/`의 HTML/CSS/JS 세 파일이며, 빌드 도구 없이 위 REST API만 HTTP Basic으로 부릅니다. 자격 증명은 그 브라우저 탭의 `sessionStorage`에만 둡니다.
+
 요청 예시는 `http/claims.http`, `http/approvals.http`, `http/assistant.http`에 있습니다.
 
 ```bash
@@ -75,6 +86,7 @@ curl -s -u alice:pass -H 'content-type: application/json' \
 
 | 메서드와 경로 | 권한 | 설명 |
 | --- | --- | --- |
+| `GET /api/claims` | 로그인 사용자 | 최근 90일 동안 본인이 신청한 건의 요약 목록입니다(화면의 내 신청 목록). |
 | `POST /api/claims` | 로그인 사용자 | 영수증 텍스트와 메모로 신청합니다. 결과는 PAID, PENDING_APPROVAL, NEEDS_INFO, REJECTED, FAILED 중 하나입니다. |
 | `POST /api/claims/stream` | 로그인 사용자 | 같은 신청을 SSE로 받습니다. 노드 진행 이벤트가 흐르고 마지막에 결과가 옵니다. |
 | `GET /api/claims/{id}` | 신청자 본인 | 신청을 조회합니다. 다른 사람의 건이면 404입니다. |

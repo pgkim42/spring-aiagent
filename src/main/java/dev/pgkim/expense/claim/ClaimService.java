@@ -46,6 +46,9 @@ public class ClaimService {
 
 	private static final Duration STREAM_TIMEOUT = Duration.ofSeconds(120);
 
+	/** 내 신청 목록이 보여 주는 기간. 도우미 도구(MyClaimsTools)와 같은 90일이다. */
+	private static final int RECENT_DAYS = 90;
+
 	private final Agent<ClaimRequest, ClaimDecision> claimAgent;
 
 	private final ClaimRepository claims;
@@ -258,6 +261,11 @@ public class ClaimService {
 		if (this.claims.markFailed(id) > 0) {
 			this.metrics.recordOutcome(ClaimStatus.FAILED);
 		}
+	}
+
+	/** 최근 90일 동안 본인이 신청한 건의 요약. 도우미 도구와 같은 쿼리를 다시 쓴다. */
+	public List<ClaimRepository.RecentClaim> recent(String username) {
+		return this.claims.findRecent(username, LocalDate.now(this.clock).minusDays(RECENT_DAYS));
 	}
 
 	public Optional<ClaimView> find(String username, UUID id) {
