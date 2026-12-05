@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: expense-agent
+  ai:
+    openai:
+      # CLIProxyAPI(로컬 OpenAI 호환 프록시). 키는 환경 변수로만 받는다.
+      base-url: http://localhost:8317/v1
+      api-key: ${CLIPROXY_API_KEY:}
+      chat:
+        # responses | chat-completions. 1단계 스파이크 결과로 확정한다.
+        api: responses
+        model: ${EXPENSE_AGENT_MODEL:}
+      responses:
+        model: ${EXPENSE_AGENT_MODEL:}
+
+app:
+  time-zone: Asia/Seoul

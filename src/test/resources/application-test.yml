@@ -1,0 +1,7 @@
+# 결정적 테스트 프로필: 실제 모델과 네트워크를 쓰지 않는다.
+spring:
+  ai:
+    model:
+      chat: none
+    openai:
+      api-key: test-key-not-used
