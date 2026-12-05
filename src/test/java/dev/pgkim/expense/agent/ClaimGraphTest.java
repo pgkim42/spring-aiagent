@@ -79,7 +79,7 @@ class ClaimGraphTest {
 
 		submit("alice", "택시 graph-loop 12,100원", null)
 			.andExpect(status().isCreated())
-			.andExpect(jsonPath("$.status").value("APPROVED"));
+			.andExpect(jsonPath("$.status").value("PAID"));
 
 		assertThat(model.getPrompts()).hasSize(2);
 		List<Message> second = model.getPrompts().get(1).getInstructions();
@@ -107,7 +107,7 @@ class ClaimGraphTest {
 		model.reply(json);
 		submit("alice", "택시 duplicate-first 13,370원", null)
 			.andExpect(status().isCreated())
-			.andExpect(jsonPath("$.status").value("APPROVED"));
+			.andExpect(jsonPath("$.status").value("PAID"));
 
 		model.reply(json);
 		submit("alice", "택시 duplicate-second 13,370원 재제출", null)

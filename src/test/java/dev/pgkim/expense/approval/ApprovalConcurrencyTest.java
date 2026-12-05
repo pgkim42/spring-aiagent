@@ -79,7 +79,7 @@ class ApprovalConcurrencyTest {
 
 		mvc.perform(get("/api/claims/" + id).with(httpBasic("alice", "pass")))
 			.andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("APPROVED"));
+			.andExpect(jsonPath("$.status").value("PAID"));
 	}
 
 }

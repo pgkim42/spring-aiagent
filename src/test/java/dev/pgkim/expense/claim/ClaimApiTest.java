@@ -72,7 +72,7 @@ class ClaimApiTest {
 			.content(body("택시 영수증 taxi-auto-approve 12,000원")))
 			.andExpect(status().isCreated())
 			.andExpect(header().string("Location", org.hamcrest.Matchers.startsWith("/api/claims/")))
-			.andExpect(jsonPath("$.status").value("APPROVED"))
+			.andExpect(jsonPath("$.status").value("PAID"))
 			.andExpect(jsonPath("$.verdict").value("AUTO_APPROVE"))
 			.andExpect(jsonPath("$.extracted.category").value("TAXI"));
 	}

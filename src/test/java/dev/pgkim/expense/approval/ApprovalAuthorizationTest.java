@@ -93,7 +93,7 @@ class ApprovalAuthorizationTest {
 			.andExpect(jsonPath("$[*].id", not(hasItem(bobClaim.toString()))));
 
 		decide(mvc, "dave", bobClaim, true, "ok").andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("APPROVED"));
+			.andExpect(jsonPath("$.status").value("PAID"));
 	}
 
 }

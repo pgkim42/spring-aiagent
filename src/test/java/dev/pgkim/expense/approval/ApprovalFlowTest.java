@@ -77,7 +77,7 @@ class ApprovalFlowTest {
 		assertThat(checkpointRows(id)).isEqualTo(1);
 
 		decide(mvc, "bob", id, true, "ok").andExpect(status().isOk())
-			.andExpect(jsonPath("$.status").value("APPROVED"));
+			.andExpect(jsonPath("$.status").value("PAID"));
 
 		assertThat(checkpointRows(id)).isZero();
 	}
@@ -102,7 +102,7 @@ class ApprovalFlowTest {
 					new ManagerDecision(true, "after restart", "bob"))
 			.output();
 
-		assertThat(decision.status()).isEqualTo(ClaimStatus.APPROVED);
+		assertThat(decision.status()).isEqualTo(ClaimStatus.PAID);
 		assertThat(model.getPrompts()).hasSize(before);
 	}
 

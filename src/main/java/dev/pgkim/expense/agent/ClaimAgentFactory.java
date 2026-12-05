@@ -22,9 +22,13 @@ import dev.pgkim.expense.domain.ReasonCode;
 import dev.pgkim.expense.domain.Verdict;
 import dev.pgkim.expense.policy.DuplicateDetector;
 import dev.pgkim.expense.policy.PolicyEvaluator;
+import dev.pgkim.expense.payment.FakeErpClient;
+import dev.pgkim.expense.payment.PaymentCommand;
+import dev.pgkim.expense.payment.PaymentReceipt;
 
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.AgentListener;
+import org.springframework.ai.agent.AgentInterceptor;
 import org.springframework.ai.agent.checkpoint.CheckpointFeature;
 import org.springframework.ai.agent.checkpoint.CheckpointStore;
 import org.springframework.ai.agent.graph.GraphWalker;
@@ -69,10 +73,12 @@ public class ClaimAgentFactory {
 
 	private final ObjectProvider<AgentListener<?>> listeners;
 
+	private final FakeErpClient erpClient;
+
 	public ClaimAgentFactory(ChatModel chatModel, @Value("classpath:prompts/extract-system.st") Resource extractPrompt,
 			MerchantTools merchantTools, ClaimHistoryTools claimHistoryTools, ClaimRepository claimRepository,
 			PolicyRepository policyRepository, PolicyEvaluator policyEvaluator, DuplicateDetector duplicateDetector,
-			ObjectProvider<AgentListener<?>> listeners) {
+			ObjectProvider<AgentListener<?>> listeners, FakeErpClient erpClient) {
 		this.chatModel = chatModel;
 		this.extractPrompt = extractPrompt;
 		this.merchantTools = merchantTools;
@@ -82,9 +88,18 @@ public class ClaimAgentFactory {
 		this.policyEvaluator = policyEvaluator;
 		this.duplicateDetector = duplicateDetector;
 		this.listeners = listeners;
+		this.erpClient = erpClient;
 	}
 
 	public Agent<ClaimRequest, ClaimDecision> create(CheckpointStore store) {
+		return create(store, List.of());
+	}
+
+	/**
+	 * 체크포인트 인터셉터 안쪽에 인터셉터를 끼운다. 노드가 끝난 직후 체크포인트 저장 전에 장애를 주입하는 데 쓴다.
+	 */
+	public Agent<ClaimRequest, ClaimDecision> create(CheckpointStore store,
+			List<AgentInterceptor<?>> innerInterceptors) {
 		Node<ClaimRequest, ClaimRequest> accept = AgentNodes.builder("accept")
 			.inputType(ClaimRequest.class)
 			.outputType(ClaimRequest.class)
@@ -144,6 +159,22 @@ public class ClaimAgentFactory {
 			})
 			.build();
 
+		// 체크포인트는 노드가 끝난 뒤에 저장되므로, 결제 직후 체크포인트 전에 죽으면 재시도/재개 때 pay가 다시 실행된다.
+		// 그래서 실행 ID를 멱등성 키로 써서 ERP 쪽에서 중복 결제를 막는다.
+		Node<ClaimDecision, ClaimDecision> pay = AgentNodes.builder("pay")
+			.inputType(ClaimDecision.class)
+			.outputType(ClaimDecision.class)
+			.action((decision, ctx) -> {
+				ClaimRequest request = ctx.getStorage().get(CLAIM_REQUEST);
+				Caller caller = ctx.requireAttribute(AgentAttributes.CALLER);
+				ExtractedExpense e = decision.assessment().extracted();
+				PaymentReceipt receipt = this.erpClient.requestPayment(new PaymentCommand(ctx.getRunId().runId(),
+						request.claimId(), caller.employeeId(), e.amount(), e.currency()));
+				return new ClaimDecision(ClaimStatus.PAID, decision.assessment(), decision.approvalQuestion(),
+						receipt.paymentId());
+			})
+			.build();
+
 		Graph<ClaimRequest, ClaimDecision> graph = Graph.builder()
 			.inputType(ClaimRequest.class)
 			.outputType(ClaimDecision.class)
@@ -154,8 +185,11 @@ public class ClaimAgentFactory {
 				.conditionalEdge(evaluate, managerApproval, (a) -> a.verdict() == Verdict.NEEDS_APPROVAL)
 				.edge(evaluate, finish)
 				.edge(managerApproval, applyDecision)
+				.conditionalEdge(applyDecision, pay, (d) -> d.status() == ClaimStatus.APPROVED)
 				.edge(applyDecision, g.end)
-				.edge(finish, g.end));
+				.conditionalEdge(finish, pay, (d) -> d.status() == ClaimStatus.APPROVED)
+				.edge(finish, g.end)
+				.edge(pay, g.end));
 
 		var builder = ModelGraphAgent.builder(graph, this.chatModel)
 			.instructions(read(this.extractPrompt))
@@ -164,8 +198,9 @@ public class ClaimAgentFactory {
 			.attribute(AgentAttributes.CALLER,
 					(ctx) -> new Caller(
 							this.claimRepository.findClaimant(UUID.fromString(ctx.getRunId().runId()))))
-			.attribute(GraphWalker.MAX_ITERATIONS, (ctx) -> MAX_ITERATIONS)
-			.enable(new CheckpointFeature(store));
+			.attribute(GraphWalker.MAX_ITERATIONS, (ctx) -> MAX_ITERATIONS);
+		innerInterceptors.forEach(builder::interceptor);
+		builder.enable(new CheckpointFeature(store));
 		this.listeners.orderedStream().forEach(builder::listener);
 		return builder.build();
 	}
