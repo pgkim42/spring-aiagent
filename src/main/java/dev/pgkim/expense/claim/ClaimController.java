@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import jakarta.validation.Valid;
 
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @RestController
 @RequestMapping("/api/claims")
@@ -28,6 +30,12 @@ class ClaimController {
 	ResponseEntity<ClaimView> submit(Principal principal, @Valid @RequestBody ClaimInput input) {
 		ClaimView view = this.service.submit(principal.getName(), input);
 		return ResponseEntity.created(URI.create("/api/claims/" + view.id())).body(view);
+	}
+
+	@PostMapping(path = "/stream", consumes = MediaType.APPLICATION_JSON_VALUE,
+			produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+	SseEmitter stream(Principal principal, @Valid @RequestBody ClaimInput input) {
+		return this.service.stream(principal.getName(), input);
 	}
 
 	@GetMapping("/{id}")

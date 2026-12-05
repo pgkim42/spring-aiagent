@@ -24,6 +24,8 @@ import dev.pgkim.expense.policy.DuplicateDetector;
 import dev.pgkim.expense.policy.PolicyEvaluator;
 import dev.pgkim.expense.payment.FakeErpClient;
 import dev.pgkim.expense.payment.PaymentCommand;
+import dev.pgkim.expense.observability.AuditTrailFeature;
+import dev.pgkim.expense.observability.PiiMaskingInterceptor;
 import dev.pgkim.expense.payment.PaymentReceipt;
 
 import org.springframework.ai.agent.Agent;
@@ -75,10 +77,17 @@ public class ClaimAgentFactory {
 
 	private final FakeErpClient erpClient;
 
+	private final PiiMaskingInterceptor piiMaskingInterceptor;
+
+	private final AuditTrailFeature auditTrailFeature;
+
 	public ClaimAgentFactory(ChatModel chatModel, @Value("classpath:prompts/extract-system.st") Resource extractPrompt,
 			MerchantTools merchantTools, ClaimHistoryTools claimHistoryTools, ClaimRepository claimRepository,
 			PolicyRepository policyRepository, PolicyEvaluator policyEvaluator, DuplicateDetector duplicateDetector,
-			ObjectProvider<AgentListener<?>> listeners, FakeErpClient erpClient) {
+			ObjectProvider<AgentListener<?>> listeners, FakeErpClient erpClient,
+			PiiMaskingInterceptor piiMaskingInterceptor, AuditTrailFeature auditTrailFeature) {
+		this.piiMaskingInterceptor = piiMaskingInterceptor;
+		this.auditTrailFeature = auditTrailFeature;
 		this.chatModel = chatModel;
 		this.extractPrompt = extractPrompt;
 		this.merchantTools = merchantTools;
@@ -201,6 +210,8 @@ public class ClaimAgentFactory {
 			.attribute(GraphWalker.MAX_ITERATIONS, (ctx) -> MAX_ITERATIONS);
 		innerInterceptors.forEach(builder::interceptor);
 		builder.enable(new CheckpointFeature(store));
+		builder.interceptor(this.piiMaskingInterceptor);
+		builder.enable(this.auditTrailFeature);
 		this.listeners.orderedStream().forEach(builder::listener);
 		return builder.build();
 	}

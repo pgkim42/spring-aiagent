@@ -85,6 +85,17 @@ public class ClaimRepository {
 			.update();
 	}
 
+	/** 클라이언트가 스트림을 끊은 접수 단계 청구를 FAILED로 표시한다. 바뀐 행 수(0 또는 1)를 돌려준다. */
+	public int markCancelled(UUID id) {
+		return this.jdbc.sql("""
+				update expense_claim
+				set status = ?, decision_comment = ?, updated_at = now()
+				where id = ? and status = ?
+				""")
+			.params(ClaimStatus.FAILED.name(), "cancelled by client", id, ClaimStatus.RECEIVED.name())
+			.update();
+	}
+
 	/** 현재 상태가 {@code from}일 때만 {@code to}로 바꾼다. 바뀐 행 수(0 또는 1)를 돌려준다. */
 	public int transition(UUID id, ClaimStatus from, ClaimStatus to) {
 		return this.jdbc.sql("update expense_claim set status = ?, updated_at = now() where id = ? and status = ?")

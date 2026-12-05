@@ -1,10 +1,15 @@
 package dev.pgkim.expense.claim;
 
+import java.io.IOException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import dev.pgkim.expense.agent.ApprovalRequest;
 import dev.pgkim.expense.agent.ClaimDecision;
@@ -13,15 +18,29 @@ import dev.pgkim.expense.domain.Assessment;
 import dev.pgkim.expense.domain.ClaimRepository;
 import dev.pgkim.expense.domain.ClaimStatus;
 import dev.pgkim.expense.domain.EmployeeRepository;
+import dev.pgkim.expense.observability.ClaimMetrics;
+import dev.pgkim.expense.observability.PiiMasker;
+
+import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.Agent;
+import org.springframework.ai.agent.AgentEvent;
+import org.springframework.ai.agent.AgentRun;
 import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.RunIdentification;
+import org.springframework.ai.agent.RunEvent;
+import org.springframework.ai.agent.graph.NodeEvent;
+import org.springframework.ai.agent.model.ModelEvent;
+import org.springframework.ai.agent.tools.ToolEvent;
+import org.springframework.ai.chat.model.frame.ChatModelFrame;
 import org.springframework.stereotype.Service;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @Service
 public class ClaimService {
+
+	private static final Duration STREAM_TIMEOUT = Duration.ofSeconds(120);
 
 	private final Agent<ClaimRequest, ClaimDecision> claimAgent;
 
@@ -31,44 +50,201 @@ public class ClaimService {
 
 	private final Clock clock;
 
+	private final ClaimMetrics metrics;
+
+	private final JsonMapper jsonMapper;
+
 	public ClaimService(Agent<ClaimRequest, ClaimDecision> claimAgent, ClaimRepository claims,
-			EmployeeRepository employees, Clock clock) {
+			EmployeeRepository employees, Clock clock, ClaimMetrics metrics, JsonMapper jsonMapper) {
 		this.claimAgent = claimAgent;
 		this.claims = claims;
 		this.employees = employees;
 		this.clock = clock;
+		this.metrics = metrics;
+		this.jsonMapper = jsonMapper;
 	}
 
-	public ClaimView submit(String username, ClaimInput input) {
+	/** 실행 한 건에 필요한 입력. 영수증 원문은 저장·모델 호출 전에 여기서 마스킹한다. */
+	private record Prepared(UUID id, ClaimRequest request, RunIdentification runId) {
+	}
+
+	/** 클라이언트가 끊겨 SSE 전송이 더는 불가능함을 알리는 내부 신호. */
+	private static final class ClientGoneException extends RuntimeException {
+
+		ClientGoneException(Throwable cause) {
+			super(cause);
+		}
+
+	}
+
+	private Prepared prepare(String username, ClaimInput input) {
 		UUID id = UUID.randomUUID();
 		String sessionId = "claim-" + id;
 		LocalDate referenceDate = LocalDate.now(this.clock);
-		this.claims.insert(id, sessionId, username, input.receiptText(), input.memo(), referenceDate);
+		String receiptText = PiiMasker.mask(input.receiptText());
+		String memo = PiiMasker.mask(input.memo());
+		this.claims.insert(id, sessionId, username, receiptText, memo, referenceDate);
+		return new Prepared(id, new ClaimRequest(id, receiptText, memo, referenceDate),
+				new RunIdentification(sessionId, id.toString()));
+	}
 
-		ClaimDecision decision;
+	public ClaimView submit(String username, ClaimInput input) {
+		Prepared prepared = prepare(username, input);
+		long started = System.nanoTime();
 		try {
-			decision = this.claimAgent
-				.result(new ClaimRequest(id, input.receiptText(), input.memo(), referenceDate),
-						new RunIdentification(sessionId, id.toString()))
-				.output();
+			ClaimDecision decision = this.claimAgent.result(prepared.request(), prepared.runId()).output();
+			return complete(prepared.id(), decision);
 		}
 		catch (InteractionRequiredException ex) {
 			// 에이전트가 관리자 승인을 기다리며 멈췄다. 상태는 체크포인트에 있고 여기서는 대기 상태만 기록한다.
-			ApprovalRequest request = (ApprovalRequest) ex.getPayload();
-			Assessment assessment = request.assessment();
-			this.claims.saveOutcome(id, ClaimStatus.PENDING_APPROVAL, assessment.extracted(), assessment.verdict(),
-					assessment.reasons(), request.question());
-			return ClaimView.from(this.claims.findById(id).orElseThrow());
+			return pending(prepared.id(), (ApprovalRequest) ex.getPayload());
 		}
 		catch (RunException ex) {
-			this.claims.saveOutcome(id, ClaimStatus.FAILED, null, null, List.of(), null);
+			failed(prepared.id());
 			throw ex;
 		}
+		finally {
+			this.metrics.recordDuration(Duration.ofNanos(System.nanoTime() - started));
+		}
+	}
 
+	/**
+	 * 같은 일을 SSE로 진행 상황과 함께 수행한다. 실행은 가상 스레드에서 이벤트 소스를 블로킹으로 읽는다.
+	 * 클라이언트가 끊기면 실행을 취소하고 청구를 FAILED로 남긴다.
+	 */
+	public SseEmitter stream(String username, ClaimInput input) {
+		Prepared prepared = prepare(username, input);
+		SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT.toMillis());
+		AtomicReference<AgentRun<ClaimDecision>> runRef = new AtomicReference<>();
+		AtomicBoolean finished = new AtomicBoolean();
+		Runnable cancel = () -> {
+			if (!finished.get()) {
+				AgentRun<ClaimDecision> run = runRef.get();
+				if (run != null) {
+					run.cancel();
+				}
+			}
+		};
+		emitter.onCompletion(cancel);
+		emitter.onTimeout(cancel);
+		emitter.onError((ex) -> cancel.run());
+		Thread.ofVirtual().name("claim-stream-" + prepared.id()).start(() -> consume(prepared, emitter, runRef, finished));
+		return emitter;
+	}
+
+	private void consume(Prepared prepared, SseEmitter emitter, AtomicReference<AgentRun<ClaimDecision>> runRef,
+			AtomicBoolean finished) {
+		UUID id = prepared.id();
+		long started = System.nanoTime();
+		try (AgentRun<ClaimDecision> run = this.claimAgent.run(prepared.request(), prepared.runId())) {
+			runRef.set(run);
+			var events = run.events();
+			while (events.receiveNext()) {
+				AgentEvent event = events.next();
+				if (event instanceof NodeEvent.NodeStartedEvent e) {
+					send(emitter, "node", Map.of("phase", "started", "path", e.path(), "node", e.node()));
+				}
+				else if (event instanceof NodeEvent.NodeCompletedEvent e) {
+					send(emitter, "node", Map.of("phase", "completed", "path", e.path(), "node", e.node()));
+				}
+				else if (event instanceof ToolEvent.ToolCallStartedEvent e) {
+					send(emitter, "tool", Map.of("name", e.name()));
+				}
+				else if (event instanceof ModelEvent.ModelFrameEvent e
+						&& e.frame() instanceof ChatModelFrame.TextDelta delta) {
+					send(emitter, "text", Map.of("text", delta.text()));
+				}
+				else if (event instanceof RunEvent.RunCompletedEvent e) {
+					ClaimView view = complete(id, (ClaimDecision) e.output());
+					finish(emitter, finished, "result", view);
+					return;
+				}
+				else if (event instanceof RunEvent.RunInterruptedEvent e) {
+					ClaimView view = pending(id, (ApprovalRequest) e.payload());
+					finish(emitter, finished, "interrupted", view);
+					return;
+				}
+			}
+			// 터미널 이벤트 없이 끝났다 = 취소되었다.
+			cancelledByClient(id);
+			finished.set(true);
+			emitter.complete();
+		}
+		catch (ClientGoneException ex) {
+			cancelledByClient(id);
+			finished.set(true);
+		}
+		catch (RunException ex) {
+			failed(id);
+			finishQuietly(emitter, finished, "error", Map.of("type", "/problems/model-failure"));
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			cancelledByClient(id);
+			finished.set(true);
+			emitter.complete();
+		}
+		catch (IOException ex) {
+			failed(id);
+			finishQuietly(emitter, finished, "error", Map.of("type", "/problems/model-failure"));
+		}
+		finally {
+			this.metrics.recordDuration(Duration.ofNanos(System.nanoTime() - started));
+		}
+	}
+
+	private void finish(SseEmitter emitter, AtomicBoolean finished, String name, Object data) {
+		finished.set(true);
+		send(emitter, name, data);
+		emitter.complete();
+	}
+
+	private void finishQuietly(SseEmitter emitter, AtomicBoolean finished, String name, Object data) {
+		finished.set(true);
+		try {
+			send(emitter, name, data);
+			emitter.complete();
+		}
+		catch (ClientGoneException ex) {
+			// 이미 끊긴 연결: 상태는 위에서 기록했다.
+		}
+	}
+
+	private void send(SseEmitter emitter, String name, Object data) {
+		try {
+			emitter.send(SseEmitter.event().name(name).data(this.jsonMapper.writeValueAsString(data)));
+		}
+		catch (IOException | IllegalStateException ex) {
+			throw new ClientGoneException(ex);
+		}
+	}
+
+	/** 클라이언트가 취소해 끝난 청구를 FAILED로 남긴다. 이미 종료 상태가 된 청구는 건드리지 않는다. */
+	void cancelledByClient(UUID id) {
+		if (this.claims.markCancelled(id) > 0) {
+			this.metrics.recordOutcome(ClaimStatus.FAILED);
+		}
+	}
+
+	private ClaimView complete(UUID id, ClaimDecision decision) {
 		Assessment assessment = decision.assessment();
 		this.claims.saveOutcome(id, decision.status(), assessment.extracted(), assessment.verdict(),
 				assessment.reasons(), decision.approvalQuestion());
+		this.metrics.recordOutcome(decision.status());
 		return ClaimView.from(this.claims.findById(id).orElseThrow());
+	}
+
+	private ClaimView pending(UUID id, ApprovalRequest request) {
+		Assessment assessment = request.assessment();
+		this.claims.saveOutcome(id, ClaimStatus.PENDING_APPROVAL, assessment.extracted(), assessment.verdict(),
+				assessment.reasons(), request.question());
+		this.metrics.recordOutcome(ClaimStatus.PENDING_APPROVAL);
+		return ClaimView.from(this.claims.findById(id).orElseThrow());
+	}
+
+	private void failed(UUID id) {
+		this.claims.saveOutcome(id, ClaimStatus.FAILED, null, null, List.of(), null);
+		this.metrics.recordOutcome(ClaimStatus.FAILED);
 	}
 
 	public Optional<ClaimView> find(String username, UUID id) {

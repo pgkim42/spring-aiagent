@@ -12,6 +12,15 @@ spring:
         model: ${EXPENSE_AGENT_MODEL:}
       responses:
         model: ${EXPENSE_AGENT_MODEL:}
+  threads:
+    virtual:
+      enabled: true
 
 app:
   time-zone: Asia/Seoul
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

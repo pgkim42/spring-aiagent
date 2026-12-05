@@ -57,11 +57,16 @@ dependencyManagement {
 tasks.withType<Test> {
 	useJUnitPlatform()
 	// Colima를 쓰는 macOS에서는 /var/run/docker.sock이 없어서 Testcontainers가 Docker를 찾지 못한다.
-	// DOCKER_HOST를 따로 지정하지 않았고 Colima 소켓이 있으면 그 소켓을 쓴다.
+	// Colima 소켓이 있으면 DOCKER_HOST(없을 때만)와, Ryuk 컨테이너가 VM 안에서 마운트할 소켓 경로를 지정한다.
 	val colimaSocket = file("${System.getProperty("user.home")}/.colima/default/docker.sock")
-	if (System.getenv("DOCKER_HOST") == null && colimaSocket.exists()) {
-		environment("DOCKER_HOST", "unix://${colimaSocket.absolutePath}")
-		environment("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE", "/var/run/docker.sock")
+	val dockerHost = System.getenv("DOCKER_HOST")
+	if (colimaSocket.exists() && (dockerHost == null || dockerHost.contains(".colima/"))) {
+		if (dockerHost == null) {
+			environment("DOCKER_HOST", "unix://${colimaSocket.absolutePath}")
+		}
+		if (System.getenv("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE") == null) {
+			environment("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE", "/var/run/docker.sock")
+		}
 	}
 }
 
