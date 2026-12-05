@@ -12,6 +12,11 @@ spring:
         model: ${EXPENSE_AGENT_MODEL:}
       responses:
         model: ${EXPENSE_AGENT_MODEL:}
+    session:
+      repository:
+        jdbc:
+          # 스키마는 Flyway V5가 만든다.
+          initialize-schema: never
   threads:
     virtual:
       enabled: true

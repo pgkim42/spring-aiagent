@@ -1,0 +1,17 @@
+### 승인 대기 신청 물어보기 (alice)
+POST http://localhost:8080/api/assistant/messages
+Authorization: Basic alice pass
+Content-Type: application/json
+
+{
+  "message": "내 승인 대기 중인 신청 보여줘"
+}
+
+### 방금 본 신청 중 하나 취소 요청 (alice) - 같은 세션이라 앞선 대화를 기억한다
+POST http://localhost:8080/api/assistant/messages
+Authorization: Basic alice pass
+Content-Type: application/json
+
+{
+  "message": "첫 번째 신청을 취소해줘"
+}

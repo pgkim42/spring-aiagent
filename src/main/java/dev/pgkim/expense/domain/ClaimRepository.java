@@ -103,6 +103,14 @@ public class ClaimRepository {
 			.update();
 	}
 
+	/** 본인의 승인 대기 청구만 CANCELLED로 바꾼다. 바뀐 행 수(0 또는 1)를 돌려준다. */
+	public int cancelPending(UUID id, String employeeId) {
+		return this.jdbc.sql("""
+				update expense_claim set status = 'CANCELLED', updated_at = now()
+				where id = ? and employee_id = ? and status = 'PENDING_APPROVAL'
+				""").params(id, employeeId).update();
+	}
+
 	/** 관리자 결정을 기록하며 PENDING_APPROVAL → DECIDING으로 선점한다. 바뀐 행 수(0 또는 1)를 돌려준다. */
 	public int markDeciding(UUID id, String managerId, @Nullable String comment) {
 		return this.jdbc.sql("""
