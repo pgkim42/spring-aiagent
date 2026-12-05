@@ -40,3 +40,13 @@ out/
 *.env
 checkpoints/
 doc/evidence/*.raw
+
+### OS / logs ###
+.DS_Store
+*.log
+
+### Internal agent workflow artifacts (local only) ###
+doc/boulder.json
+doc/ulw-execute/
+doc/drafts/
+doc/plans/

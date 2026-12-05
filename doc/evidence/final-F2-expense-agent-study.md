@@ -1,6 +1,6 @@
 # F2 evidence: 독립 코드 품질 리뷰
 
-- 리뷰어: 독립 서브에이전트(`reviewer`, F2Review). 범위는 `git diff 7060b7e..HEAD -- src build.gradle.kts`이고, 읽기 전용으로 진행해 gradle은 실행하지 않았다.
+- 리뷰어: 독립 서브에이전트(`reviewer`, F2Review). 범위는 `git diff 4986849..HEAD -- src build.gradle.kts`이고, 읽기 전용으로 진행해 gradle은 실행하지 않았다.
 - 1차 판정: **request-changes**. 결정적 판정, 신원(CALLER), 테스트 결정성 불변식은 지켜졌지만 상태 처리 결함이 있었다.
 
 ## 발견과 처리
@@ -21,7 +21,7 @@
 
 - 수정 분담: F2Fixes 서브에이전트가 고쳤다. 오케스트레이터는 기존 테스트 `nullCurrencyIsForeign`이 새 계약과 충돌해 실패한 것을 확인하고 삭제했다. 이 테스트가 단언하던 "null 통화 = 외화" 동작이 리뷰 F3의 원인이었다.
 - 검증: `./gradlew test` → BUILD SUCCESSFUL, 28개 클래스 모두 failures=0 errors=0(`ApprovalFailureTest` 2, `RepositoryIntegrationTest` 7, `PolicyEvaluatorTest` 38 포함).
-- 커밋: `ee100f3 fix(final-F2): address independent review findings`
+- 커밋: `619a024 fix(final-F2): address independent review findings`
 - 실제 표면 확인(F3 재실행 중):
   - 체크포인트가 없는 옛 개발 데이터 건(`fb765fa5`, stage 3~4 시기에 생성)을 bob이 승인하면 502가 나온다. 건은 PENDING_APPROVAL로 돌아가지 않고 FAILED로 종결되며, `payment_request`는 0행이다. 서버 로그에는 `approval resume failed, claim … marked FAILED` WARN이 남는다.
 - 리뷰가 지적했지만 남긴 것:

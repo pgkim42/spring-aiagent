@@ -113,16 +113,16 @@ curl -s -u alice:pass -H 'content-type: application/json' \
 
 | 단계 | 주제 | 노트 | 커밋 | 검증 기록 |
 | --- | --- | --- | --- | --- |
-| 1 | 골격, JDK 25, 모델 연결 스파이크 | [00](doc/learning/00-setup.md) | `7060b7e` | [task-1](doc/evidence/task-1-expense-agent-study.md) |
-| 2 | 도메인, 스키마, 인증, 결정적 판정 규칙 | [01](doc/learning/01-domain-and-rules.md) | `f60cfed` | [task-2](doc/evidence/task-2-expense-agent-study.md) |
-| 3 | `ChatClientAgent`로 영수증 추출, 신청 API | [02](doc/learning/02-chatclient-agent.md) | `010150e` | [task-3](doc/evidence/task-3-expense-agent-study.md) |
-| 4 | `ModelGraphAgent`, 도구, 호출자 신원, 반복 한도 | [03](doc/learning/03-model-graph-agent.md) | `8e4a9f8` | [task-4](doc/evidence/task-4-expense-agent-study.md) |
-| 5 | 사람 승인(interrupt/resume), JDBC 체크포인트 | [04](doc/learning/04-human-in-the-loop.md) | `0254453` | [task-5](doc/evidence/task-5-expense-agent-study.md) |
-| 6 | 멱등 결제 | [05](doc/learning/05-idempotency.md) | `751b2b1` | [task-6](doc/evidence/task-6-expense-agent-study.md) |
-| 7 | PII 마스킹, 감사 추적, 메트릭, SSE | [06](doc/learning/06-features-and-streaming.md) | `6462acf` | [task-7](doc/evidence/task-7-expense-agent-study.md) |
-| 8 | 세션 기반 대화형 도우미 | [07](doc/learning/07-session-assistant.md) | `d5d8def` | [task-8](doc/evidence/task-8-expense-agent-study.md) |
-| 9 | 실제 모델 평가 하네스 | [08](doc/learning/08-evaluation.md) | `aa7fbaa` | [task-9](doc/evidence/task-9-expense-agent-study.md) |
-| 10 | `GraphAgent` 멀티에이전트, 병렬 검토, 장애 격리 | [09](doc/learning/09-multi-agent.md) | `fca6be5` | [task-10](doc/evidence/task-10-expense-agent-study.md) |
+| 1 | 골격, JDK 25, 모델 연결 스파이크 | [00](doc/learning/00-setup.md) | `4986849` | [task-1](doc/evidence/task-1-expense-agent-study.md) |
+| 2 | 도메인, 스키마, 인증, 결정적 판정 규칙 | [01](doc/learning/01-domain-and-rules.md) | `5b6ffc6` | [task-2](doc/evidence/task-2-expense-agent-study.md) |
+| 3 | `ChatClientAgent`로 영수증 추출, 신청 API | [02](doc/learning/02-chatclient-agent.md) | `dfe1250` | [task-3](doc/evidence/task-3-expense-agent-study.md) |
+| 4 | `ModelGraphAgent`, 도구, 호출자 신원, 반복 한도 | [03](doc/learning/03-model-graph-agent.md) | `cd9e2d2` | [task-4](doc/evidence/task-4-expense-agent-study.md) |
+| 5 | 사람 승인(interrupt/resume), JDBC 체크포인트 | [04](doc/learning/04-human-in-the-loop.md) | `84582af` | [task-5](doc/evidence/task-5-expense-agent-study.md) |
+| 6 | 멱등 결제 | [05](doc/learning/05-idempotency.md) | `11d4d40` | [task-6](doc/evidence/task-6-expense-agent-study.md) |
+| 7 | PII 마스킹, 감사 추적, 메트릭, SSE | [06](doc/learning/06-features-and-streaming.md) | `0dea71c` | [task-7](doc/evidence/task-7-expense-agent-study.md) |
+| 8 | 세션 기반 대화형 도우미 | [07](doc/learning/07-session-assistant.md) | `ff0d503` | [task-8](doc/evidence/task-8-expense-agent-study.md) |
+| 9 | 실제 모델 평가 하네스 | [08](doc/learning/08-evaluation.md) | `8715581` | [task-9](doc/evidence/task-9-expense-agent-study.md) |
+| 10 | `GraphAgent` 멀티에이전트, 병렬 검토, 장애 격리 | [09](doc/learning/09-multi-agent.md) | `e10cb7c` | [task-10](doc/evidence/task-10-expense-agent-study.md) |
 
 ## 이 프로젝트가 일부러 하지 않은 것과 운영에 필요한 것
 

@@ -4,16 +4,16 @@
 
 | 노트 | 주제 | 핵심 개념 | 커밋 |
 | --- | --- | --- | --- |
-| [00](00-setup.md) | 개발 환경과 모델 연결 | JDK 25, CLIProxyAPI, Responses와 Chat Completions 모드, `llm` 태그 분리 | `7060b7e` |
-| [01](01-domain-and-rules.md) | 도메인 모델과 정책 규칙 | Flyway, JdbcClient, 결정적 `PolicyEvaluator`, HTTP Basic | `f60cfed` |
-| [02](02-chatclient-agent.md) | ChatClientAgent로 영수증 추출 | 구조화 출력, 프롬프트 템플릿, 스크립트 모델 테스트, 고정 Clock | `010150e` |
-| [03](03-model-graph-agent.md) | ModelGraphAgent | 노드와 엣지, 도구 호출 루프, `CALLER` 속성, 반복 한도, 프롬프트 인젝션 | `8e4a9f8` |
-| [04](04-human-in-the-loop.md) | 사람 승인 | interrupt/resume, `JdbcCheckpointStore`, 승인 권한, 상태 전이 | `0254453` |
-| [05](05-idempotency.md) | 멱등 결제 | run id 멱등 키, `ON CONFLICT`, 재개 시 부작용 중복 방지 | `751b2b1` |
-| [06](06-features-and-streaming.md) | 운영 기능 | PII 마스킹 인터셉터, 감사 추적, 메트릭, SSE | `6462acf` |
-| [07](07-session-assistant.md) | 세션 기반 도우미 | `SessionFeature`, JDBC 세션, 세션 압축, 본인 범위 도구 | `d5d8def` |
-| [08](08-evaluation.md) | 실제 모델 평가 | 평가셋, 필드별 정확도, 게이트, 기준선 | `aa7fbaa` |
-| [09](09-multi-agent.md) | 멀티 에이전트 | 모델 없는 `GraphAgent`, 서브에이전트, 병렬 노드, `SelectionPolicy`, 최소 권한 | `fca6be5` |
+| [00](00-setup.md) | 개발 환경과 모델 연결 | JDK 25, CLIProxyAPI, Responses와 Chat Completions 모드, `llm` 태그 분리 | `4986849` |
+| [01](01-domain-and-rules.md) | 도메인 모델과 정책 규칙 | Flyway, JdbcClient, 결정적 `PolicyEvaluator`, HTTP Basic | `5b6ffc6` |
+| [02](02-chatclient-agent.md) | ChatClientAgent로 영수증 추출 | 구조화 출력, 프롬프트 템플릿, 스크립트 모델 테스트, 고정 Clock | `dfe1250` |
+| [03](03-model-graph-agent.md) | ModelGraphAgent | 노드와 엣지, 도구 호출 루프, `CALLER` 속성, 반복 한도, 프롬프트 인젝션 | `cd9e2d2` |
+| [04](04-human-in-the-loop.md) | 사람 승인 | interrupt/resume, `JdbcCheckpointStore`, 승인 권한, 상태 전이 | `84582af` |
+| [05](05-idempotency.md) | 멱등 결제 | run id 멱등 키, `ON CONFLICT`, 재개 시 부작용 중복 방지 | `11d4d40` |
+| [06](06-features-and-streaming.md) | 운영 기능 | PII 마스킹 인터셉터, 감사 추적, 메트릭, SSE | `0dea71c` |
+| [07](07-session-assistant.md) | 세션 기반 도우미 | `SessionFeature`, JDBC 세션, 세션 압축, 본인 범위 도구 | `ff0d503` |
+| [08](08-evaluation.md) | 실제 모델 평가 | 평가셋, 필드별 정확도, 게이트, 기준선 | `8715581` |
+| [09](09-multi-agent.md) | 멀티 에이전트 | 모델 없는 `GraphAgent`, 서브에이전트, 병렬 노드, `SelectionPolicy`, 최소 권한 | `e10cb7c` |
 
 ## 권장 학습 순서
 
