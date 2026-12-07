@@ -116,4 +116,16 @@ class ClaimGraphTest {
 			.andExpect(jsonPath("$.reasons[*].code").value(org.hamcrest.Matchers.hasItem("DUPLICATE_SUSPECTED")));
 	}
 
+	@Test
+	void nullTextFromModelIsUnknownNotFailure() throws Exception {
+		model.reply("{\"amount\":24000,\"currency\":\"null\",\"spentAt\":\"null\",\"merchant\":\"null\","
+				+ "\"category\":\"MEAL\",\"attendees\":[],\"note\":null}");
+
+		submit("alice", "TOTAL 24.000", null)
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.status").value("NEEDS_INFO"))
+			.andExpect(jsonPath("$.extracted.spentAt").doesNotExist())
+			.andExpect(jsonPath("$.extracted.merchant").doesNotExist());
+	}
+
 }
