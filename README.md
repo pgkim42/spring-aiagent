@@ -164,20 +164,20 @@ GitHub Actions(`.github/workflows/ci.yml`)가 `main` 푸시와 PR마다 `./gradl
 
 ## 단계별 학습 경로
 
-노트마다 `무엇을 배웠나`, `코드 위치`, `실무 함정`, `직접 해볼 과제`, `확인 방법` 섹션이 있습니다. `git checkout <커밋>`으로 각 단계의 코드를 볼 수 있습니다. 노트 색인과 변형 과제 모음은 [doc/learning/README.md](doc/learning/README.md)에 있습니다.
+`git checkout <커밋>`으로 각 단계의 코드를 볼 수 있습니다.
 
-| 단계 | 주제 | 노트 | 커밋 | 검증 기록 |
-| --- | --- | --- | --- | --- |
-| 1 | 골격, JDK 25, 모델 연결 스파이크 | [00](doc/learning/00-setup.md) | `4986849` | [task-1](doc/evidence/task-1-expense-agent-study.md) |
-| 2 | 도메인, 스키마, 인증, 결정적 판정 규칙 | [01](doc/learning/01-domain-and-rules.md) | `5b6ffc6` | [task-2](doc/evidence/task-2-expense-agent-study.md) |
-| 3 | `ChatClientAgent`로 영수증 추출, 신청 API | [02](doc/learning/02-chatclient-agent.md) | `dfe1250` | [task-3](doc/evidence/task-3-expense-agent-study.md) |
-| 4 | `ModelGraphAgent`, 도구, 호출자 신원, 반복 한도 | [03](doc/learning/03-model-graph-agent.md) | `cd9e2d2` | [task-4](doc/evidence/task-4-expense-agent-study.md) |
-| 5 | 사람 승인(interrupt/resume), JDBC 체크포인트 | [04](doc/learning/04-human-in-the-loop.md) | `84582af` | [task-5](doc/evidence/task-5-expense-agent-study.md) |
-| 6 | 멱등 결제 | [05](doc/learning/05-idempotency.md) | `11d4d40` | [task-6](doc/evidence/task-6-expense-agent-study.md) |
-| 7 | PII 마스킹, 감사 추적, 메트릭, SSE | [06](doc/learning/06-features-and-streaming.md) | `0dea71c` | [task-7](doc/evidence/task-7-expense-agent-study.md) |
-| 8 | 세션 기반 대화형 도우미 | [07](doc/learning/07-session-assistant.md) | `ff0d503` | [task-8](doc/evidence/task-8-expense-agent-study.md) |
-| 9 | 실제 모델 평가 하네스 | [08](doc/learning/08-evaluation.md) | `8715581` | [task-9](doc/evidence/task-9-expense-agent-study.md) |
-| 10 | `GraphAgent` 멀티에이전트, 병렬 검토, 장애 격리 | [09](doc/learning/09-multi-agent.md) | `e10cb7c` | [task-10](doc/evidence/task-10-expense-agent-study.md) |
+| 단계 | 주제 | 커밋 |
+| --- | --- | --- |
+| 1 | 골격, JDK 25, 모델 연결 스파이크 | `4986849` |
+| 2 | 도메인, 스키마, 인증, 결정적 판정 규칙 | `5b6ffc6` |
+| 3 | `ChatClientAgent`로 영수증 추출, 신청 API | `dfe1250` |
+| 4 | `ModelGraphAgent`, 도구, 호출자 신원, 반복 한도 | `cd9e2d2` |
+| 5 | 사람 승인(interrupt/resume), JDBC 체크포인트 | `84582af` |
+| 6 | 멱등 결제 | `11d4d40` |
+| 7 | PII 마스킹, 감사 추적, 메트릭, SSE | `0dea71c` |
+| 8 | 세션 기반 대화형 도우미 | `ff0d503` |
+| 9 | 실제 모델 평가 하네스 | `8715581` |
+| 10 | `GraphAgent` 멀티에이전트, 병렬 검토, 장애 격리 | `e10cb7c` |
 
 ## 이 프로젝트가 일부러 하지 않은 것과 운영에 필요한 것
 
@@ -194,7 +194,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 `main` 푸시와 PR마다 `./gradl
 
 ## 저장소에 없는 것
 
-`doc/evidence/`는 각 단계를 실행하며 남긴 검증 기록입니다. 기록에 나오는 작업 계획서와 진행 원장은 에이전트 작업 도구가 만든 내부 파일이라 공개하지 않았습니다.
+학습 노트와 단계별 검증 기록(`doc/`)은 개인 학습용이라 저장소에 올리지 않습니다. 에이전트 작업 도구가 만든 작업 계획서와 진행 원장도 공개하지 않았습니다.
 
 ## 라이선스
 
