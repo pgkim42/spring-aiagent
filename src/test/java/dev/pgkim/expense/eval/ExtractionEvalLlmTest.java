@@ -21,7 +21,6 @@ import java.util.stream.Collectors;
 
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
-import dev.pgkim.expense.claim.ClaimInput;
 import dev.pgkim.expense.claim.ClaimService;
 import dev.pgkim.expense.claim.ClaimView;
 import dev.pgkim.expense.domain.ClaimStatus;
@@ -30,7 +29,6 @@ import tools.jackson.databind.json.JsonMapper;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.agent.RunException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -66,10 +64,11 @@ class ExtractionEvalLlmTest {
 		int repeat = Math.max(1, Integer.getInteger("eval.repeat", 1));
 		double minAmountAccuracy = Double.parseDouble(System.getProperty("eval.minAmountAccuracy", "0.9"));
 
+		EvalSubmitter submitter = new EvalSubmitter(this.claimService, this.jdbc);
 		List<EvalResult> results = new ArrayList<>();
 		for (int r = 1; r <= repeat; r++) {
 			for (EvalCase c : cases) {
-				results.add(run(r, c));
+				results.add(run(submitter, r, c));
 			}
 		}
 
@@ -104,47 +103,18 @@ class ExtractionEvalLlmTest {
 		}
 	}
 
-	private EvalResult run(int repeat, EvalCase c) {
-		ClaimView view = null;
-		String status;
-		long started = System.nanoTime();
-		try {
-			view = this.claimService.submit("alice", new ClaimInput(c.receiptText(), c.memo()));
-			status = view.status().name();
-		}
-		catch (RunException ex) {
-			status = ClaimStatus.FAILED.name();
-		}
-		long latencyMs = (System.nanoTime() - started) / 1_000_000;
-
-		ExtractedExpense actual = (view != null) ? view.extracted() : null;
-		long promptTokens = 0;
-		long completionTokens = 0;
-		if (view != null) {
-			long[] tokens = this.jdbc.sql("""
-					select coalesce(sum(prompt_tokens), 0), coalesce(sum(completion_tokens), 0)
-					from agent_audit_event where run_id = ?
-					""")
-				.param(view.id().toString())
-				.query((rs, i) -> new long[] { rs.getLong(1), rs.getLong(2) })
-				.single();
-			promptTokens = tokens[0];
-			completionTokens = tokens[1];
-			// 반복·재실행에서 같은 가맹점·금액이 중복 의심으로 잡히지 않도록 평가가 끝난 청구를 정리한다. 운영의 중복 규칙은
-			// 상태와 무관하게 payment_request가 있는 청구를 중복 후보로 보므로(이중 결제 방지) 취소만으로는 부족하다.
-			// 그 규칙은 그대로 두고, 버려지는 평가용 Testcontainers DB에서만 결제 요청 행을 지운 뒤 취소 상태로 돌린다.
-			this.jdbc.sql("delete from payment_request where claim_id = ?").param(view.id()).update();
-			this.jdbc.sql("update expense_claim set status = 'CANCELLED' where id = ?").param(view.id()).update();
-		}
-
+	private EvalResult run(EvalSubmitter submitter, int repeat, EvalCase c) {
+		EvalSubmitter.Submission s = submitter.submit(c.receiptText(), c.memo());
+		ClaimView view = s.view();
+		ExtractedExpense actual = s.extracted();
 		EvalCase.Expected e = c.expected();
-		String actualVerdict = (view != null && view.verdict() != null) ? view.verdict().name() : status;
-		return new EvalResult(repeat, c.id(), c.tags(), status, c.expectedVerdict(), actualVerdict,
+		String actualVerdict = (view != null && view.verdict() != null) ? view.verdict().name() : s.status();
+		return new EvalResult(repeat, c.id(), c.tags(), s.status(), c.expectedVerdict(), actualVerdict,
 				amountOk(e.amount(), actual), eq(e.currency(), (actual != null) ? actual.currency() : null),
 				spentAtOk(e.spentAt(), actual), merchantOk(e.merchant(), actual),
 				eq(e.category(), (actual != null && actual.category() != null) ? actual.category().name() : null),
 				actual != null && e.attendeesCount() == actual.attendeesOrEmpty().size(), describe(e), describe(actual),
-				latencyMs, promptTokens, completionTokens);
+				s.latencyMs(), s.promptTokens(), s.completionTokens());
 	}
 
 	private static boolean eq(String expected, String actual) {
