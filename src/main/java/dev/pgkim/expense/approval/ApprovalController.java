@@ -29,6 +29,11 @@ class ApprovalController {
 		return this.service.pending(principal.getName());
 	}
 
+	@GetMapping("/stuck")
+	List<StuckDecisionView> stuck(Principal principal) {
+		return this.service.stuck(principal.getName());
+	}
+
 	@PostMapping("/{id}")
 	ClaimView decide(Principal principal, @PathVariable UUID id, @Valid @RequestBody ApprovalInput input) {
 		return this.service.decide(principal.getName(), id, input);

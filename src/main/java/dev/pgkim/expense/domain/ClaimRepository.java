@@ -185,6 +185,22 @@ public class ClaimRepository {
 				""").params(ClaimStatus.PENDING_APPROVAL.name(), managerId).query(this::mapRow).list();
 	}
 
+	/**
+	 * 이 관리자가 결정했는데 실행에 전달되는 도중 실패(FAILED)했거나 처리 중(DECIDING)에 머문 청구를 오래된 순으로 돌려준다.
+	 * 결정 값이 없는 V6 이전 결정은 재시도할 수 없으므로 빼고, DECIDING은 아직 처리 중일 수도 있어 그대로 보여 준다.
+	 */
+	public List<ClaimRow> findStuckDecisions(String managerId) {
+		return this.jdbc.sql("""
+				select id, session_id, employee_id, status, receipt_text, memo, reference_date,
+				       extracted::text as extracted, verdict, reasons::text as reasons,
+				       approval_question, decided_by, decision_comment, decision_approved,
+				       review_notes::text as review_notes
+				from expense_claim
+				where decided_by = ? and decision_approved is not null and status in ('FAILED', 'DECIDING')
+				order by updated_at
+				""").param(managerId).query(this::mapRow).list();
+	}
+
 	/** 최근 신청 이력 한 건의 요약. */
 	public List<RecentClaim> findRecent(String employeeId, LocalDate since) {
 		return this.jdbc.sql("""

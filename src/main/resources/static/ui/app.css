@@ -191,6 +191,7 @@ details summary { cursor: pointer; color: var(--ink-2); min-height: 24px; }
 .approval { display: flex; flex-direction: column; gap: 12px; }
 .approval-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
 .approval-actions .field { flex: 1 1 240px; font-weight: 400; }
+.stuck-section { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); }
 
 /* 도우미 */
 .chat { display: flex; flex-direction: column; gap: 16px; max-width: 820px; }

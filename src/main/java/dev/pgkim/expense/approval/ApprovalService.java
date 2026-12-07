@@ -58,6 +58,11 @@ public class ApprovalService {
 		return this.claims.findPendingForManager(managerId).stream().map(ApprovalView::from).toList();
 	}
 
+	/** 내가 결정했는데 실행에 전달되는 도중 멈춘 건. 화면의 "멈춘 결정" 목록이 쓴다. */
+	public List<StuckDecisionView> stuck(String managerId) {
+		return this.claims.findStuckDecisions(managerId).stream().map(StuckDecisionView::from).toList();
+	}
+
 	public ClaimView decide(String managerId, UUID id, ApprovalInput input) {
 		ClaimRow row = managedClaim(managerId, id);
 		// 입력 경로의 마지막 방어선: 코멘트의 개인정보는 상태·체크포인트에 닿기 전에 한 번만 가린다.

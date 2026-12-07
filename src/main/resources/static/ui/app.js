@@ -266,7 +266,43 @@ function renderClaim(claim) {
 		claim.status === 'PENDING_APPROVAL'
 			? el('p', { class: 'message' }, '팀장 승인을 기다리는 중입니다. 팀장 계정으로 로그인해 승인함에서 처리할 수 있고, 도우미에게 취소를 부탁할 수도 있습니다.')
 			: null,
+		retryBlock(claim),
 	].filter(Boolean));
+}
+
+function spinnerButton(label, className = 'btn btn-primary') {
+	return el('button', { type: 'button', class: className }, el('span', { class: 'label' }, label), el('span', { class: 'spinner', 'aria-hidden': 'true' }));
+}
+
+const RETRY_CONFLICT_TEXT = '지금은 다시 시도할 수 없습니다. 아직 처리 중이면 5분 뒤에 다시 눌러 주세요.';
+
+// 실패했거나 멈춘 신청을 누가 다시 시도할지 안내한다. 5분 기준 같은 최종 판단은 서버가 하고, 대상이 아니면 409가 온다.
+function retryBlock(claim) {
+	if (!['FAILED', 'RECEIVED', 'DECIDING'].includes(claim.status)) return null;
+	if (claim.decidedBy) {
+		// 팀장 결정 뒤 멈춘 건은 결정을 바꾸지 않도록 결정한 팀장만 다시 시도한다.
+		return el('p', { class: 'message' }, `팀장(${claim.decidedBy})의 결정이 처리되다 멈췄습니다. 팀장이 승인함의 "멈춘 결정"에서 같은 결정으로 다시 시도할 수 있습니다.`);
+	}
+	const notice = el('p', { class: 'message error', role: 'alert', hidden: true });
+	const button = spinnerButton('다시 시도');
+	button.addEventListener('click', async () => {
+		if (button.disabled) return;
+		setBusy(button, true);
+		notice.hidden = true;
+		try {
+			const result = await (await api(`/api/claims/${claim.id}/retry`, { method: 'POST' })).json();
+			renderClaim(result);
+		} catch (error) {
+			showMessage(notice, error.status === 409 ? RETRY_CONFLICT_TEXT : `다시 시도하지 못했습니다: ${error.message}`);
+		} finally {
+			setBusy(button, false);
+			loadClaims();
+		}
+	});
+	const text = claim.status === 'FAILED'
+		? '처리에 실패한 신청입니다. 같은 영수증으로 다시 처리할 수 있습니다.'
+		: '아직 처리 중으로 표시된 신청입니다. 5분 넘게 그대로라면 처리가 멈춘 것이니 다시 시도할 수 있습니다.';
+	return el('div', { class: 'retry stack' }, el('p', { class: 'message' }, text), el('div', {}, button), notice);
 }
 
 // ---------- 새 신청 ----------
@@ -382,6 +418,7 @@ function handleSseBlock(block, events, text) {
 let approvalsGeneration = 0;
 async function loadApprovals() {
 	if (!state.isManager) return;
+	loadStuck();
 	const generation = ++approvalsGeneration;
 	const box = $('approvals-list');
 	if (!box.childElementCount) box.replaceChildren(el('p', { class: 'empty' }, '불러오는 중…'));
@@ -398,6 +435,50 @@ async function loadApprovals() {
 	}
 }
 $('approvals-refresh').addEventListener('click', loadApprovals);
+
+let stuckGeneration = 0;
+async function loadStuck() {
+	const generation = ++stuckGeneration;
+	const box = $('stuck-list');
+	try {
+		const items = await (await api('/api/approvals/stuck')).json();
+		if (generation !== stuckGeneration) return;
+		box.replaceChildren(...(items.length ? items.map(renderStuck)
+			: [el('p', { class: 'empty' }, '멈춘 결정이 없습니다.')]));
+	} catch (error) {
+		if (generation !== stuckGeneration) return;
+		box.replaceChildren(el('p', { class: 'message error' }, `멈춘 결정을 불러오지 못했습니다: ${error.message}`));
+	}
+}
+
+function renderStuck(item) {
+	const e = item.extracted ?? {};
+	const decision = item.approved ? '승인' : '반려';
+	const notice = el('p', { class: 'message error', role: 'alert', hidden: true });
+	const button = spinnerButton(`같은 결정(${decision})으로 다시 시도`);
+	button.addEventListener('click', async () => {
+		if (button.disabled) return;
+		setBusy(button, true);
+		notice.hidden = true;
+		try {
+			const claim = await (await api(`/api/approvals/${item.id}/retry`, { method: 'POST' })).json();
+			showMessage($('approval-notice'), `${item.claimantId}의 ${e.merchant ?? ''} 건을 같은 결정(${decision})으로 다시 처리했습니다. 결과: ${STATUS[claim.status]?.[0] ?? claim.status}`, 'ok');
+			loadApprovals();
+		} catch (error) {
+			showMessage(notice, error.status === 409 ? RETRY_CONFLICT_TEXT : `다시 시도하지 못했습니다: ${error.message}`);
+			if (error.status !== 409) loadStuck();
+		} finally {
+			setBusy(button, false);
+		}
+	});
+	return el('article', { class: 'panel approval' },
+		el('div', { class: 'detail-head' }, el('h3', {}, `${item.claimantId} · ${e.merchant ?? '가맹점 미상'}`), statusChip(item.status),
+			el('span', { class: 'num' }, money(e.amount, e.currency)), el('span', { class: 'id' }, item.id.slice(0, 8))),
+		el('p', {}, `내 결정: ${decision}`, item.comment ? `, 코멘트 "${item.comment}"` : ''),
+		item.status === 'DECIDING' ? el('p', { class: 'muted' }, '아직 처리 중일 수 있습니다. 5분 넘게 그대로일 때만 다시 시도할 수 있습니다.') : null,
+		el('div', { class: 'approval-actions' }, button),
+		notice);
+}
 
 function renderApproval(item) {
 	const e = item.extracted ?? {};

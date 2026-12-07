@@ -119,6 +119,7 @@ curl -s localhost:8080/actuator/health   # {"status":"UP"...}
 2. 결과 패널에서 추출 값, 결정적 판정 사유, 정책 검토 에이전트 의견을 봅니다. 오른쪽 목록에서 지난 신청을 눌러 다시 볼 수 있습니다.
 3. 로그아웃하고 bob으로 로그인합니다. **승인함** 탭(팀장에게만 보임)에서 고액 회식 건을 승인하거나 반려합니다.
 4. 다시 alice로 로그인합니다. **도우미** 탭에서 "내 승인 대기 건 알려줘", "그 건 취소해 줘"처럼 대화합니다.
+5. 처리가 실패했거나 멈춘 신청은 결과 패널에 **다시 시도** 버튼이 나옵니다. 팀장 결정 뒤에 멈춘 건은 팀장의 승인함 아래쪽 **멈춘 결정** 칸에 나오고, **같은 결정으로 다시 시도** 버튼으로 이어 갑니다.
 
 화면은 `src/main/resources/static/`의 HTML/CSS/JS 세 파일입니다. 빌드 도구 없이 위 REST API만 HTTP Basic으로 부릅니다. 자격 증명은 그 브라우저 탭의 `sessionStorage`에만 둡니다.
 
@@ -141,6 +142,7 @@ curl -s -u alice:pass -H 'content-type: application/json' \
 | `POST /api/claims/{id}/retry` | 신청자 본인 | 팀장 결정 전에 실패(FAILED)했거나, 처리 중(RECEIVED)인 채 5분 넘게 멈춘 신청을 다시 실행합니다. 체크포인트가 있으면 그 지점부터 이어 가고, 이미 지급까지 끝난 건은 다시 실행하지 않고 PAID로 맞춥니다. 대상이 아니면 409입니다. |
 | `GET /api/approvals` | MANAGER | 직속 부하의 승인 대기 건 목록입니다. |
 | `POST /api/approvals/{id}` | 해당 건의 팀장 | `{"approved":true/false,"comment":"..."}`로 승인하거나 반려합니다. 체크포인트에서 이어 실행합니다. 이미 처리된 건이면 409입니다. |
+| `GET /api/approvals/stuck` | MANAGER | 내가 결정했는데 처리 도중 실패(FAILED)했거나 처리 중(DECIDING)인 건과 저장된 결정입니다(화면의 멈춘 결정 목록). |
 | `POST /api/approvals/{id}/retry` | 결정한 팀장 | 내 결정이 실행에 전달되는 도중 실패(FAILED)했거나 처리 중(DECIDING)인 채 5분 넘게 멈춘 건을 **저장된 같은 결정으로** 이어 갑니다. 결정은 바꿀 수 없어서 반려한 건이 지급되지 않고, 결제 멱등 키 덕분에 두 번 지급되지도 않습니다. 대상이 아니면 409입니다. |
 | `POST /api/assistant/messages` | 로그인 사용자 | `{"message":"..."}`를 보내면 세션 기반 도우미가 자기 신청을 조회하고 대기 건을 취소합니다. 같은 세션에 동시 요청이 오면 409입니다. |
 | `GET /actuator/health` | 공개 | 헬스 체크 |

@@ -29,6 +29,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
 import static dev.pgkim.expense.approval.ApprovalTestSupport.decide;
 import static dev.pgkim.expense.approval.ApprovalTestSupport.idOf;
 import static dev.pgkim.expense.approval.ApprovalTestSupport.submitMeal;
@@ -37,6 +40,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -131,6 +135,42 @@ class ApprovalRetryTest {
 		retry("alice", id).andExpect(status().isForbidden());
 		assertThat(statusOf(id)).isEqualTo("FAILED");
 		assertThat(paymentRows(id)).isZero();
+	}
+
+	/** 화면의 "멈춘 결정" 목록에서 이 청구를 찾는다. 없으면 null. */
+	private JsonNode stuckEntry(String manager, UUID id) throws Exception {
+		String body = mvc.perform(get("/api/approvals/stuck").with(httpBasic(manager, "pass")))
+			.andExpect(status().isOk())
+			.andReturn()
+			.getResponse()
+			.getContentAsString();
+		for (JsonNode node : JsonMapper.builder().build().readTree(body)) {
+			if (node.get("id").asString().equals(id.toString())) {
+				return node;
+			}
+		}
+		return null;
+	}
+
+	@Test
+	void stuckListShowsOnlyMyStuckDecisionsWithTheStoredChoice() throws Exception {
+		UUID id = approvedButPaymentFailed();
+
+		JsonNode entry = stuckEntry("bob", id);
+		assertThat(entry).isNotNull();
+		assertThat(entry.get("approved").asBoolean()).isTrue();
+		assertThat(entry.get("status").asString()).isEqualTo("FAILED");
+		assertThat(entry.get("claimantId").asString()).isEqualTo("alice");
+		assertThat(stuckEntry("dave", id)).isNull();
+		mvc.perform(get("/api/approvals/stuck").with(httpBasic("alice", "pass"))).andExpect(status().isForbidden());
+
+		// 신청자 화면은 decidedBy를 보고 "팀장이 다시 시도할 건"이라고 안내한다.
+		mvc.perform(get("/api/claims/" + id).with(httpBasic("alice", "pass")))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.decidedBy").value("bob"));
+
+		retry("bob", id).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"));
+		assertThat(stuckEntry("bob", id)).isNull();
 	}
 
 	@Test
