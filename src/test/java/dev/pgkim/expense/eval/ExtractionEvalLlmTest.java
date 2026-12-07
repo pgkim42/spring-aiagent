@@ -130,7 +130,10 @@ class ExtractionEvalLlmTest {
 				.single();
 			promptTokens = tokens[0];
 			completionTokens = tokens[1];
-			// 반복·재실행에서 같은 가맹점·금액이 중복 의심으로 잡히지 않도록 평가가 끝난 청구는 취소 상태로 돌린다.
+			// 반복·재실행에서 같은 가맹점·금액이 중복 의심으로 잡히지 않도록 평가가 끝난 청구를 정리한다. 운영의 중복 규칙은
+			// 상태와 무관하게 payment_request가 있는 청구를 중복 후보로 보므로(이중 결제 방지) 취소만으로는 부족하다.
+			// 그 규칙은 그대로 두고, 버려지는 평가용 Testcontainers DB에서만 결제 요청 행을 지운 뒤 취소 상태로 돌린다.
+			this.jdbc.sql("delete from payment_request where claim_id = ?").param(view.id()).update();
 			this.jdbc.sql("update expense_claim set status = 'CANCELLED' where id = ?").param(view.id()).update();
 		}
 
