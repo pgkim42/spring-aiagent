@@ -33,8 +33,6 @@ import dev.pgkim.expense.observability.AuditTrailFeature;
 import dev.pgkim.expense.observability.PiiMaskingInterceptor;
 import dev.pgkim.expense.payment.PaymentReceipt;
 
-import org.jspecify.annotations.Nullable;
-
 import org.springframework.ai.agent.Agent;
 import org.springframework.ai.agent.AgentListener;
 import org.springframework.ai.agent.AgentInterceptor;
@@ -80,7 +78,7 @@ public class ClaimAgentFactory {
 	/** 정책 검토 서브에이전트의 툴 호출 루프 상한. 부가 의견용이라 추출보다 작게 둔다. */
 	private static final int REVIEWER_MAX_ITERATIONS = 10;
 
-	/** 병렬 검토 전체 제한 시간. 넘기면 중복 검사만 끝났을 때 정책 의견 없이 진행한다. */
+	/** 승인 전 병렬 검토 전체 제한 시간. 넘기면 정책 의견 없이 승인 질문만으로 진행한다. */
 	private static final Duration REVIEW_TIMEOUT = Duration.ofSeconds(30);
 
 	private final ChatModel chatModel;
@@ -155,9 +153,10 @@ public class ClaimAgentFactory {
 			.tools(this.merchantTools, this.claimHistoryTools)
 			.build();
 
-		Agent<ExtractedExpense, PolicyNotes> policyReviewer = ModelGraphAgent
+		// 판정 사유까지 받아서 "왜 승인이 필요한지"에 맞춘 의견을 쓴다.
+		Agent<Assessment, PolicyNotes> policyReviewer = ModelGraphAgent
 			.builder(ToolCallLoop.builder()
-				.inputType(ExtractedExpense.class, ClaimAgentFactory::policyReviewMessage)
+				.inputType(Assessment.class, ClaimAgentFactory::policyReviewMessage)
 				.outputType(PolicyNotes.class)
 				.build(), this.chatModel)
 			.instructions(read(this.policyReviewPrompt))
@@ -187,14 +186,7 @@ public class ClaimAgentFactory {
 			})
 			.build();
 
-		// FORKED: 병렬 갈래는 스레드마다 컨텍스트를 갈라 쓴다(DELEGATED는 병렬에서 거부된다). 부모 속성은 상속된다.
-		// 주의: MDC·SecurityContext 같은 ThreadLocal은 갈래 스레드(가상 스레드)로 전파되지 않는다.
-		Node<ExtractedExpense, PolicyNotes> policy = AgentNodes.subAgent("policy", policyReviewer,
-				ExecutionContextPropagation.FORKED.mutate()
-					.attributeValue(GraphWalker.MAX_ITERATIONS, REVIEWER_MAX_ITERATIONS)
-					.build());
-
-		// 결정적 중복 검사. 읽기 전용이고 모델을 쓰지 않으므로 항상 같은 결과를 낸다.
+		// 결정적 중복 검사. 읽기 전용이고 모델을 쓰지 않으므로 항상 같은 결과를 낸다. 판정의 입력이라 판정 전에 돈다.
 		Node<ExtractedExpense, DuplicateCheck> duplicate = AgentNodes.builder("duplicate")
 			.inputType(ExtractedExpense.class)
 			.outputType(DuplicateCheck.class)
@@ -205,19 +197,11 @@ public class ClaimAgentFactory {
 			})
 			.build();
 
-		// 병렬 노드는 체크포인트 입장에서 원자적이다. 검토 도중 죽으면 재개 시 두 갈래가 모두 다시 돈다.
-		// 두 갈래 모두 읽기 전용이라 다시 돌려도 안전하다. 인덱스 1(중복 검사)은 필수, 0(정책 의견)은 선택이다.
-		List<Node<ExtractedExpense, ? extends Object>> reviewBranches = List.of(policy, duplicate);
-		Node<ExtractedExpense, ReviewBundle> review = AgentNodes.parallel("review", reviewBranches,
-				new RequiredBranchesPolicy(1, 0).withTimeout(REVIEW_TIMEOUT),
-				(outputs) -> new ReviewBundle((PolicyNotes) outputs.get(0), (DuplicateCheck) outputs.get(1)),
-				ReviewBundle.class);
-
 		// LLM 의견(PolicyNotes)은 참고용일 뿐이다. 판정은 아래에서 결정적 코드만으로 내린다.
-		Node<ReviewBundle, Assessment> evaluate = AgentNodes.builder("evaluate")
-			.inputType(ReviewBundle.class)
+		Node<DuplicateCheck, Assessment> evaluate = AgentNodes.builder("evaluate")
+			.inputType(DuplicateCheck.class)
 			.outputType(Assessment.class)
-			.action((bundle, ctx) -> {
+			.action((dup, ctx) -> {
 				ExtractedExpense extracted = ctx.getRoot().getStorage().get(EXTRACTED);
 				ClaimRequest request = ctx.getRoot().getStorage().get(CLAIM_REQUEST);
 				Assessment assessment;
@@ -228,32 +212,58 @@ public class ClaimAgentFactory {
 				else {
 					ExpensePolicy policyRow = (extracted.category() == null) ? null
 							: this.policyRepository.findByCategory(extracted.category()).orElse(null);
-					assessment = this.policyEvaluator.evaluate(extracted, policyRow, bundle.duplicate(),
-							request.referenceDate());
+					assessment = this.policyEvaluator.evaluate(extracted, policyRow, dup, request.referenceDate());
 				}
 				// 재개 후 applyDecision이 판정 결과를 꺼내 쓸 수 있도록 실행 저장소에 남긴다.
 				ctx.getRoot().getStorage().set(ASSESSMENT, assessment);
-				if (bundle.notes() != null) {
-					ctx.getRoot().getStorage().set(REVIEW_NOTES, bundle.notes());
-				}
 				return assessment;
 			})
 			.build();
 
+		// 정책 검토를 거치지 않은 건이라 검토 의견이 없다.
 		Node<Assessment, ClaimDecision> finish = AgentNodes.builder("finish")
 			.inputType(Assessment.class)
 			.outputType(ClaimDecision.class)
-			.action((assessment, ctx) -> new ClaimDecision(statusOf(assessment.verdict()), assessment, null,
-					ctx.getRoot().getStorage().getOrNull(REVIEW_NOTES)))
+			.action((assessment, ctx) -> new ClaimDecision(statusOf(assessment.verdict()), assessment, null, null))
 			.build();
 
-		// 인터럽트 페이로드 함수는 입력만 받으므로, 저장소의 검토 의견을 합친 요청을 이 노드에서 만든다.
-		Node<Assessment, ApprovalRequest> prepareApproval = AgentNodes.builder("prepareApproval")
+		// 정책 검토는 승인이 필요한 건에서만 돈다. 자동 처리되는 건은 의견을 읽을 사람이 없으므로 모델을 부르지 않는다.
+		// FORKED: 병렬 갈래는 스레드마다 컨텍스트를 갈라 쓴다(DELEGATED는 병렬에서 거부된다). 부모 속성은 상속된다.
+		// 주의: MDC·SecurityContext 같은 ThreadLocal은 갈래 스레드(가상 스레드)로 전파되지 않는다.
+		Node<Assessment, PolicyNotes> policy = AgentNodes.subAgent("policy", policyReviewer,
+				ExecutionContextPropagation.FORKED.mutate()
+					.attributeValue(GraphWalker.MAX_ITERATIONS, REVIEWER_MAX_ITERATIONS)
+					.build());
+
+		// 결정적 승인 질문. 검토 모델이 죽어도 관리자는 이 질문으로 판단할 수 있어야 한다.
+		Node<Assessment, String> question = AgentNodes.builder("question")
 			.inputType(Assessment.class)
+			.outputType(String.class)
+			.action((assessment, ctx) -> question(assessment))
+			.build();
+
+		// 병렬 노드는 체크포인트 입장에서 원자적이다. 검토 도중 죽으면 재개 시 두 갈래가 모두 다시 돈다.
+		// 두 갈래 모두 읽기 전용이라 다시 돌려도 안전하다. 인덱스 1(승인 질문)은 필수, 0(정책 의견)은 선택이다.
+		List<Node<Assessment, ? extends Object>> reviewBranches = List.of(policy, question);
+		Node<Assessment, ReviewBundle> review = AgentNodes.parallel("review", reviewBranches,
+				new RequiredBranchesPolicy(1, 0).withTimeout(REVIEW_TIMEOUT),
+				(outputs) -> new ReviewBundle((PolicyNotes) outputs.get(0), (String) outputs.get(1)),
+				ReviewBundle.class);
+
+		// 이 노드 이름은 승인 대기 체크포인트에 "마지막으로 끝난 노드"로 남는다. 바꾸면 기존 대기 건을 재개할 수 없다.
+		// 인터럽트 페이로드 함수는 입력만 받으므로, 검토 의견을 저장하고 승인 요청을 이 노드에서 만든다.
+		Node<ReviewBundle, ApprovalRequest> prepareApproval = AgentNodes.builder("prepareApproval")
+			.inputType(ReviewBundle.class)
 			.outputType(ApprovalRequest.class)
-			.action((assessment, ctx) -> {
-				PolicyNotes notes = ctx.getRoot().getStorage().getOrNull(REVIEW_NOTES);
-				return new ApprovalRequest(question(assessment, notes), assessment, notes);
+			.action((bundle, ctx) -> {
+				Assessment assessment = ctx.getRoot().getStorage().get(ASSESSMENT);
+				PolicyNotes notes = bundle.notes();
+				if (notes == null) {
+					return new ApprovalRequest(bundle.question(), assessment, null);
+				}
+				ctx.getRoot().getStorage().set(REVIEW_NOTES, notes);
+				return new ApprovalRequest(bundle.question() + "\n정책 검토 의견(참고용): " + notes.summary(), assessment,
+						notes);
 			})
 			.build();
 
@@ -294,11 +304,12 @@ public class ClaimAgentFactory {
 			.build((g) -> g.edge(g.start, accept)
 				.edge(accept, extract)
 				.edge(extract, keep)
-				.edge(keep, review)
-				.edge(review, evaluate)
+				.edge(keep, duplicate)
+				.edge(duplicate, evaluate)
 				// 간선은 추가한 순서대로 검사하므로 조건 간선을 기본 간선보다 먼저 둔다.
-				.conditionalEdge(evaluate, prepareApproval, (a) -> a.verdict() == Verdict.NEEDS_APPROVAL)
+				.conditionalEdge(evaluate, review, (a) -> a.verdict() == Verdict.NEEDS_APPROVAL)
 				.edge(evaluate, finish)
+				.edge(review, prepareApproval)
 				.edge(prepareApproval, managerApproval)
 				.edge(managerApproval, applyDecision)
 				.conditionalEdge(applyDecision, pay, (d) -> d.status() == ClaimStatus.APPROVED)
@@ -322,7 +333,7 @@ public class ClaimAgentFactory {
 		return builder.build();
 	}
 
-	private static String question(Assessment assessment, @Nullable PolicyNotes notes) {
+	private static String question(Assessment assessment) {
 		ExtractedExpense e = assessment.extracted();
 		StringBuilder text = new StringBuilder("다음 경비 청구를 승인하시겠습니까? 금액 ").append(e.amount())
 			.append(' ')
@@ -333,16 +344,18 @@ public class ClaimAgentFactory {
 			.append(e.spentAt())
 			.append('.');
 		assessment.reasons().forEach((reason) -> text.append("\n- ").append(reason.message()));
-		if (notes != null) {
-			text.append("\n정책 검토 의견(참고용): ").append(notes.summary());
-		}
 		return text.toString();
 	}
 
-	/** 정책 검토 에이전트에 넘길 입력. 추출 결과를 한국어 문장으로 풀어 쓴다. */
-	private static String policyReviewMessage(ExtractedExpense e) {
-		return "금액: %s %s\n사용 시각: %s\n가맹점: %s\n카테고리: %s\n참석자: %s".formatted(e.amount(), e.currency(), e.spentAt(),
-				e.merchant(), e.category(), e.attendeesOrEmpty().isEmpty() ? "없음" : String.join(", ", e.attendeesOrEmpty()));
+	/** 정책 검토 에이전트에 넘길 입력. 추출 결과와 승인이 필요한 이유를 한국어 문장으로 풀어 쓴다. */
+	private static String policyReviewMessage(Assessment assessment) {
+		ExtractedExpense e = assessment.extracted();
+		StringBuilder text = new StringBuilder("금액: %s %s\n사용 시각: %s\n가맹점: %s\n카테고리: %s\n참석자: %s".formatted(e.amount(),
+				e.currency(), e.spentAt(), e.merchant(), e.category(),
+				e.attendeesOrEmpty().isEmpty() ? "없음" : String.join(", ", e.attendeesOrEmpty())));
+		text.append("\n승인이 필요한 이유:");
+		assessment.reasons().forEach((reason) -> text.append("\n- ").append(reason.message()));
+		return text.toString();
 	}
 
 	private static String read(Resource resource) {

@@ -33,7 +33,7 @@ public final class RequiredBranchesPolicy implements SelectionPolicy<Object> {
 		}
 		if (timedOut) {
 			if (!required.succeeded()) {
-				return Selection.unsatisfiable("duplicate check did not finish");
+				return Selection.unsatisfiable("required branch '" + required.name() + "' did not finish");
 			}
 			return withoutOptionalUnlessSucceeded(optional);
 		}

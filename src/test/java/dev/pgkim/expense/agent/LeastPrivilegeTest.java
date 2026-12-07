@@ -25,6 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** 에이전트별 최소 권한: 추출 에이전트는 가맹점·내 이력 도구만, 정책 검토 에이전트는 정책 조회 도구만 모델에 노출한다. */
@@ -57,16 +58,18 @@ class LeastPrivilegeTest {
 
 	@Test
 	void eachAgentSeesOnlyItsOwnTools() throws Exception {
+		// 택시 한도(30,000원)를 넘겨 승인이 필요하게 만든다. 정책 검토 에이전트는 승인이 필요한 건에서만 돈다.
 		String merchant = "최소권한택시-" + UUID.randomUUID();
 		model.reply("""
-				{"amount":14010,"currency":"KRW","spentAt":"2026-12-04T08:50:00","merchant":"%s","category":"TAXI","attendees":[],"note":null}"""
+				{"amount":34010,"currency":"KRW","spentAt":"2026-12-04T08:50:00","merchant":"%s","category":"TAXI","attendees":[],"note":null}"""
 			.formatted(merchant));
 
 		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("""
-					{"receiptText":"택시 영수증 %s 14,010원"}""".formatted(merchant)))
-			.andExpect(status().isCreated());
+					{"receiptText":"택시 영수증 %s 34,010원"}""".formatted(merchant)))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.status").value("PENDING_APPROVAL"));
 
 		assertThat(model.getPrompts()).isNotEmpty();
 		assertThat(model.getPrompts().get(0)).satisfies(p -> assertThat(toolNames(p))

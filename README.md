@@ -34,14 +34,15 @@ flowchart LR
     subgraph G["GraphAgent (모델 없음)"]
         accept --> extract["extract<br/>ModelGraphAgent 서브에이전트<br/>도구: lookupMerchant, findMyRecentClaims"]
         extract --> keep
-        keep --> review
+        keep --> duplicate["duplicate<br/>중복 검사(결정적)"]
+        duplicate --> evaluate["evaluate<br/>PolicyEvaluator(결정적)"]
+        evaluate -->|AUTO_APPROVE| pay
+        evaluate -->|NEEDS_APPROVAL| review
         subgraph review["review (parallel, 30초)"]
             policy["review[policy]<br/>정책 검토 서브에이전트(선택)<br/>도구: lookupPolicy"]
-            duplicate["review[duplicate]<br/>중복 검사(필수, 결정적)"]
+            question["review[question]<br/>승인 질문(필수, 결정적)"]
         end
-        review --> evaluate["evaluate<br/>PolicyEvaluator(결정적)"]
-        evaluate -->|AUTO_APPROVE| pay
-        evaluate -->|NEEDS_APPROVAL| prepareApproval --> managerApproval["managerApproval<br/>interrupt"]
+        review --> prepareApproval --> managerApproval["managerApproval<br/>interrupt"]
         managerApproval -->|승인| pay["pay<br/>FakeErpClient, 멱등 키 = run id"]
         managerApproval -->|반려| finish
         evaluate -->|NEEDS_INFO / REJECT| finish
@@ -51,7 +52,7 @@ flowchart LR
     APR["POST /api/approvals/{id}"] -. resume .-> managerApproval
 ```
 
-`ClaimAgentFactory`가 그래프를 조립합니다. 정책 검토 의견(`reviewNotes`)은 승인 질문에 참고용으로만 들어가고 판정에는 쓰이지 않습니다. 정책 검토가 실패하면 그 갈래만 빠지고 판정과 지급은 그대로 진행됩니다.
+`ClaimAgentFactory`가 그래프를 조립합니다. 정책 검토는 판정이 승인 필요(`NEEDS_APPROVAL`)일 때만 돕니다. 자동으로 처리되는 건은 검토 의견을 읽을 사람이 없으므로 추출 에이전트만 모델을 씁니다. 검토 의견(`reviewNotes`)은 승인 질문에 참고용으로만 붙고 판정에는 쓰이지 않습니다. 정책 검토가 실패하거나 30초 안에 끝나지 않으면 그 갈래만 빠지고, 팀장은 결정적 코드가 만든 승인 질문만으로 판단합니다.
 
 ## 실행 방법
 
