@@ -154,6 +154,8 @@ curl -s -u alice:pass -H 'content-type: application/json' \
 | `./gradlew llmTest --tests '*ExtractionEvalLlmTest'` | 30건 평가셋으로 추출과 판정 정확도를 잽니다(약 5~9분). 보고서는 `build/reports/llm-eval/summary.md`에 생깁니다. `-Deval.repeat=3`, `-Deval.minAmountAccuracy=0.95` 같은 옵션이 있습니다. |
 | `./gradlew llmTest --tests '*ModelConnectivityLlmTest'` | 모델 연결 스파이크입니다. `-Dspring.ai.openai.chat.api=chat-completions`로 다른 API 모드도 확인할 수 있습니다. |
 
+GitHub Actions(`.github/workflows/ci.yml`)가 `main` 푸시와 PR마다 `./gradlew test`를 돌립니다. 키나 모델 엔드포인트 없이 돌아가는 결정적 테스트만 실행하고, 실패하면 테스트 보고서를 아티팩트로 올립니다.
+
 ## 단계별 학습 경로
 
 노트마다 `무엇을 배웠나`, `코드 위치`, `실무 함정`, `직접 해볼 과제`, `확인 방법` 섹션이 있습니다. `git checkout <커밋>`으로 각 단계의 코드를 볼 수 있습니다. 노트 색인과 변형 과제 모음은 [doc/learning/README.md](doc/learning/README.md)에 있습니다.
