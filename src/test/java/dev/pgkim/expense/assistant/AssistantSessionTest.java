@@ -1,7 +1,6 @@
 package dev.pgkim.expense.assistant;
 
 import java.util.List;
-import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -104,7 +103,8 @@ class AssistantSessionTest {
 
 	@Test
 	void conversationIsPersistedInSessionTables() throws Exception {
-		String marker = "영속성-" + UUID.randomUUID();
+		// 표식에 숫자를 넣지 않는다. 무작위 UUID의 숫자가 카드번호처럼 이어지면 마스킹되어 찾을 수 없게 된다.
+		String marker = "영속성-표식-가나다";
 		model.reply("저장 확인");
 		send("alice", marker).andExpect(status().isOk());
 
@@ -113,7 +113,7 @@ class AssistantSessionTest {
 
 	@Test
 	void cardNumberIsMaskedBeforePromptAndBeforeSessionStorage() throws Exception {
-		String marker = "카드질문-" + UUID.randomUUID();
+		String marker = "카드질문-표식-라마바";
 		model.reply("확인했습니다");
 		send("alice", marker + " 카드 " + CARD + " 입니다").andExpect(status().isOk());
 

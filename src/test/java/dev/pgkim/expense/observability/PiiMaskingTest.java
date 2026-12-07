@@ -1,7 +1,6 @@
 package dev.pgkim.expense.observability;
 
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -62,7 +61,8 @@ class PiiMaskingTest {
 
 	@Test
 	void pendingApprovalClaimKeepsNoRawCardAnywhere() throws Exception {
-		String marker = "pii-meal-" + UUID.randomUUID();
+		// 표식에 숫자를 넣지 않는다. 무작위 UUID의 숫자가 카드번호처럼 이어지면 마스킹되어 행을 찾을 수 없게 된다.
+		String marker = "pii-meal-marker";
 		int amount = 300_000 + SEQ.incrementAndGet() * 10;
 		model.reply("""
 				{"amount":%d,"currency":"KRW","spentAt":"2026-12-04T19:00:00","merchant":"%s","category":"MEAL","attendees":["김철수"],"note":null}"""
@@ -80,7 +80,7 @@ class PiiMaskingTest {
 
 	@Test
 	void autoApprovedClaimKeepsNoRawCardAnywhere() throws Exception {
-		String marker = "pii-taxi-" + UUID.randomUUID();
+		String marker = "pii-taxi-marker";
 		int amount = 10_000 + SEQ.incrementAndGet() * 10;
 		model.reply(taxiReply(marker, amount));
 
@@ -96,7 +96,7 @@ class PiiMaskingTest {
 
 	@Test
 	void streamedClaimKeepsNoRawCardAnywhere() throws Exception {
-		String marker = "pii-stream-" + UUID.randomUUID();
+		String marker = "pii-stream-marker";
 		int amount = 10_000 + SEQ.incrementAndGet() * 10;
 		model.reply(taxiReply(marker, amount));
 
