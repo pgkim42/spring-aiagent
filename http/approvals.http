@@ -43,3 +43,7 @@ Content-Type: application/json
 {
   "approved": true
 }
+
+### 내 결정이 전달되다 멈춘 건을 같은 결정으로 이어 가기 (bob) - 200, 대상이 아니면 409
+POST http://localhost:8080/api/approvals/{{claimId}}/retry
+Authorization: Basic bob pass

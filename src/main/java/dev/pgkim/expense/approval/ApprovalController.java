@@ -34,4 +34,10 @@ class ApprovalController {
 		return this.service.decide(principal.getName(), id, input);
 	}
 
+	/** 내가 내린 결정이 실행에 전달되는 도중 멈춘 건을 같은 결정으로 다시 이어 간다. 대상이 아니면 409다. */
+	@PostMapping("/{id}/retry")
+	ClaimView retry(Principal principal, @PathVariable UUID id) {
+		return this.service.retry(principal.getName(), id);
+	}
+
 }

@@ -20,6 +20,7 @@ import dev.pgkim.expense.domain.ClaimStatus;
 import dev.pgkim.expense.domain.EmployeeRepository;
 import dev.pgkim.expense.observability.ClaimMetrics;
 import dev.pgkim.expense.observability.PiiMasker;
+import dev.pgkim.expense.payment.FakeErpClient;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,11 +33,14 @@ import org.springframework.ai.agent.InteractionRequiredException;
 import org.springframework.ai.agent.RunException;
 import org.springframework.ai.agent.RunIdentification;
 import org.springframework.ai.agent.RunEvent;
+import org.springframework.ai.agent.checkpoint.CheckpointStore;
 import org.springframework.ai.agent.graph.NodeEvent;
 import org.springframework.ai.agent.model.ModelEvent;
 import org.springframework.ai.agent.tools.ToolEvent;
 import org.springframework.ai.chat.model.frame.ChatModelFrame;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @Service
@@ -61,14 +65,21 @@ public class ClaimService {
 
 	private final JsonMapper jsonMapper;
 
+	private final FakeErpClient erpClient;
+
+	private final CheckpointStore checkpointStore;
+
 	public ClaimService(Agent<ClaimRequest, ClaimDecision> claimAgent, ClaimRepository claims,
-			EmployeeRepository employees, Clock clock, ClaimMetrics metrics, JsonMapper jsonMapper) {
+			EmployeeRepository employees, Clock clock, ClaimMetrics metrics, JsonMapper jsonMapper,
+			FakeErpClient erpClient, CheckpointStore checkpointStore) {
 		this.claimAgent = claimAgent;
 		this.claims = claims;
 		this.employees = employees;
 		this.clock = clock;
 		this.metrics = metrics;
 		this.jsonMapper = jsonMapper;
+		this.erpClient = erpClient;
+		this.checkpointStore = checkpointStore;
 	}
 
 	/** 실행 한 건에 필요한 입력. 영수증 원문은 저장·모델 호출 전에 여기서 마스킹한다. */
@@ -97,17 +108,47 @@ public class ClaimService {
 
 	public ClaimView submit(String username, ClaimInput input) {
 		Prepared prepared = prepare(username, input);
+		return execute(prepared.id(), prepared.request(), prepared.runId());
+	}
+
+	/**
+	 * 관리자 결정 전에 실패했거나 처리하던 프로세스가 죽어 멈춘 본인 청구를 다시 실행한다. 대상이 아니면 409다.
+	 * 체크포인트가 남아 있으면 그 지점부터 이어 가고, 없으면 처음부터 실행한다. 관리자 결정이 기록된 건은
+	 * 결정을 바꾸지 않도록 {@code ApprovalService.retry}로만 이어 간다.
+	 */
+	public ClaimView retry(String username, UUID id) {
+		ClaimRepository.ClaimRow row = this.claims.findById(id)
+			.filter((claim) -> claim.employeeId().equals(username))
+			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "청구를 찾을 수 없습니다"));
+		if (this.claims.claimForRetry(id, username) == 0) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT, "다시 시도할 수 있는 상태가 아닙니다");
+		}
+		RunIdentification runId = new RunIdentification(row.sessionId(), id.toString());
+		// 지급까지 끝났는데 결과만 기록하지 못한 건은 다시 실행하지 않는다. 처음부터 다시 추출하면 이미 지급한 건의
+		// 판정이 달라질 수 있다. 지급 여부는 실행 ID(= 결제 멱등성 키)로 ERP에 묻는다.
+		if (this.erpClient.findPayment(runId.runId()).isPresent()) {
+			this.checkpointStore.delete(runId);
+			this.claims.transition(id, ClaimStatus.RECEIVED, ClaimStatus.PAID);
+			this.metrics.recordOutcome(ClaimStatus.PAID);
+			return ClaimView.from(this.claims.findById(id).orElseThrow());
+		}
+		// 저장된 영수증은 입구에서 이미 마스킹됐다. 기준일도 처음 신청한 날을 그대로 쓴다.
+		return execute(id, new ClaimRequest(id, row.receiptText(), row.memo(), row.referenceDate()), runId);
+	}
+
+	/** 실행 한 번을 끝까지 돌리고 결과를 기록한다. 이미 체크포인트가 있는 실행이면 그 지점부터 이어 간다. */
+	private ClaimView execute(UUID id, ClaimRequest request, RunIdentification runId) {
 		long started = System.nanoTime();
 		try {
-			ClaimDecision decision = this.claimAgent.result(prepared.request(), prepared.runId()).output();
-			return complete(prepared.id(), decision);
+			ClaimDecision decision = this.claimAgent.result(request, runId).output();
+			return complete(id, decision);
 		}
 		catch (InteractionRequiredException ex) {
 			// 에이전트가 관리자 승인을 기다리며 멈췄다. 상태는 체크포인트에 있고 여기서는 대기 상태만 기록한다.
-			return pending(prepared.id(), (ApprovalRequest) ex.getPayload());
+			return pending(id, (ApprovalRequest) ex.getPayload());
 		}
 		catch (RunException ex) {
-			failed(prepared.id());
+			failed(id);
 			throw ex;
 		}
 		finally {

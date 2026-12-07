@@ -41,3 +41,7 @@ Authorization: Basic bob pass
 ### 청구 조회 (carol, 남의 청구) - 404 (존재 여부를 숨겨요)
 GET http://localhost:8080/api/claims/{{claimId}}
 Authorization: Basic carol pass
+
+### 실패했거나 5분 넘게 멈춘 내 신청 다시 실행 (alice) - 200, 대상이 아니면 409
+POST http://localhost:8080/api/claims/{{claimId}}/retry
+Authorization: Basic alice pass

@@ -1,5 +1,7 @@
 package dev.pgkim.expense.payment;
 
+import java.util.Optional;
+
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -34,11 +36,16 @@ public class FakeErpClient {
 		if (inserted != null) {
 			return new PaymentReceipt("PAY-" + inserted, false);
 		}
-		Long existing = jdbc.sql("select id from payment_request where idempotency_key = :key")
-			.param("key", c.idempotencyKey())
+		return findPayment(c.idempotencyKey()).orElseThrow();
+	}
+
+	/** 이 멱등성 키로 이미 접수된 결제가 있으면 돌려준다. 실행 결과를 기록하지 못하고 멈춘 청구가 지급까지 갔는지 확인할 때 쓴다. */
+	public Optional<PaymentReceipt> findPayment(String idempotencyKey) {
+		return jdbc.sql("select id from payment_request where idempotency_key = :key")
+			.param("key", idempotencyKey)
 			.query(Long.class)
-			.single();
-		return new PaymentReceipt("PAY-" + existing, true);
+			.optional()
+			.map((id) -> new PaymentReceipt("PAY-" + id, true));
 	}
 
 }

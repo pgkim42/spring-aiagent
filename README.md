@@ -138,8 +138,10 @@ curl -s -u alice:pass -H 'content-type: application/json' \
 | `POST /api/claims` | 로그인 사용자 | 영수증 텍스트와 메모로 신청합니다. 결과는 PAID, PENDING_APPROVAL, NEEDS_INFO, REJECTED, FAILED 중 하나입니다. |
 | `POST /api/claims/stream` | 로그인 사용자 | 같은 신청을 SSE로 받습니다. 노드 진행 이벤트가 흐르고 마지막에 결과가 옵니다. |
 | `GET /api/claims/{id}` | 신청자 본인 | 신청을 조회합니다. 다른 사람의 건이면 404입니다. |
+| `POST /api/claims/{id}/retry` | 신청자 본인 | 팀장 결정 전에 실패(FAILED)했거나, 처리 중(RECEIVED)인 채 5분 넘게 멈춘 신청을 다시 실행합니다. 체크포인트가 있으면 그 지점부터 이어 가고, 이미 지급까지 끝난 건은 다시 실행하지 않고 PAID로 맞춥니다. 대상이 아니면 409입니다. |
 | `GET /api/approvals` | MANAGER | 직속 부하의 승인 대기 건 목록입니다. |
 | `POST /api/approvals/{id}` | 해당 건의 팀장 | `{"approved":true/false,"comment":"..."}`로 승인하거나 반려합니다. 체크포인트에서 이어 실행합니다. 이미 처리된 건이면 409입니다. |
+| `POST /api/approvals/{id}/retry` | 결정한 팀장 | 내 결정이 실행에 전달되는 도중 실패(FAILED)했거나 처리 중(DECIDING)인 채 5분 넘게 멈춘 건을 **저장된 같은 결정으로** 이어 갑니다. 결정은 바꿀 수 없어서 반려한 건이 지급되지 않고, 결제 멱등 키 덕분에 두 번 지급되지도 않습니다. 대상이 아니면 409입니다. |
 | `POST /api/assistant/messages` | 로그인 사용자 | `{"message":"..."}`를 보내면 세션 기반 도우미가 자기 신청을 조회하고 대기 건을 취소합니다. 같은 세션에 동시 요청이 오면 409입니다. |
 | `GET /actuator/health` | 공개 | 헬스 체크 |
 | `GET /actuator/metrics/**` | MANAGER | `gen_ai.client.token.usage`(토큰 사용량), `expense.claims.decided`(결과별 신청 수), `expense.claims.agent.duration`(에이전트 실행 시간)을 봅니다. |
@@ -184,7 +186,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 `main` 푸시와 PR마다 `./gradl
 - [ ] **`requiresConfirmation`**: 도우미의 취소 확인은 시스템 프롬프트 지시에 의존합니다. 도구 수준의 확인(`@Tool(requiresConfirmation = true)`)으로 강제하지 않았습니다.
 - [ ] **A2A 공개**: 에이전트를 A2A 등 외부 에이전트 프로토콜로 공개하지 않습니다.
 - [ ] **다중 테넌트**: 회사 하나, 정책표 하나, 메모리 사용자만 다룹니다. 테넌트 격리, 실제 IdP 연동, 정책 버전 관리가 없습니다.
-- [ ] **outbox**: 결제 요청은 멱등 키로 중복만 막을 뿐 DB 상태 변경과 외부 호출을 outbox로 묶지 않았습니다. 지급 직후 크래시가 나면 DECIDING에 남을 수 있고, 이를 복구하는 경로와 FAILED 건 재시도 API도 없습니다.
+- [ ] **outbox와 자동 복구**: 결제 요청은 멱등 키로 중복만 막을 뿐 DB 상태 변경과 외부 호출을 outbox로 묶지 않았습니다. 멈추거나 실패한 건은 위의 재시도 API로 사람이 직접 이어 가야 합니다. 오래 멈춘 건을 찾아 자동으로 재시도하는 스케줄러는 없습니다.
 - [ ] **병렬 검토 시간 초과의 실제 발동**: 30초 타임아웃의 선택 로직은 단위 테스트로만 확인했습니다. 실제 시간이 지나서 발동하는 경로는 검증하지 않았습니다.
 
 ## 저장소에 없는 것

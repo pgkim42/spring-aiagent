@@ -3,6 +3,7 @@ package dev.pgkim.expense.domain;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -21,12 +22,19 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ClaimRepository {
 
-	/** 청구 한 건의 저장 상태. */
+	/** 청구 한 건의 저장 상태. {@code decisionApproved}는 관리자의 승인(true)/반려(false)이며 결정 전이거나 V6 이전 결정이면 null이다. */
 	public record ClaimRow(UUID id, String sessionId, String employeeId, ClaimStatus status, String receiptText,
 			@Nullable String memo, LocalDate referenceDate, @Nullable ExtractedExpense extracted,
 			@Nullable Verdict verdict, List<Reason> reasons, @Nullable String approvalQuestion,
-			@Nullable String decidedBy, @Nullable String decisionComment, @Nullable PolicyNotes reviewNotes) {
+			@Nullable String decidedBy, @Nullable String decisionComment, @Nullable Boolean decisionApproved,
+			@Nullable PolicyNotes reviewNotes) {
 	}
+
+	/**
+	 * 진행 중 상태(RECEIVED, DECIDING)가 이 시간보다 오래 바뀌지 않으면 처리하던 프로세스가 죽은 것으로 본다. 정상 실행은
+	 * 모델 호출을 포함해도 수십 초 안에 끝나므로, 아직 처리 중인 건을 재시도가 가로채지 않을 만큼 넉넉하게 잡는다.
+	 */
+	public static final Duration STALE_AFTER = Duration.ofMinutes(5);
 
 	/** 최근 신청 목록용 요약. 추출 전 청구는 금액·가맹점·사용 시각이 null이다. */
 	public record RecentClaim(UUID id, ClaimStatus status, @Nullable BigDecimal amount, @Nullable String merchant,
@@ -59,7 +67,8 @@ public class ClaimRepository {
 		return this.jdbc.sql("""
 				select id, session_id, employee_id, status, receipt_text, memo, reference_date,
 				       extracted::text as extracted, verdict, reasons::text as reasons,
-				       approval_question, decided_by, decision_comment, review_notes::text as review_notes
+				       approval_question, decided_by, decision_comment, decision_approved,
+				       review_notes::text as review_notes
 				from expense_claim where id = ?
 				""").param(id).query(this::mapRow).optional();
 	}
@@ -127,14 +136,40 @@ public class ClaimRepository {
 	}
 
 	/** 관리자 결정을 기록하며 PENDING_APPROVAL → DECIDING으로 선점한다. 바뀐 행 수(0 또는 1)를 돌려준다. */
-	public int markDeciding(UUID id, String managerId, @Nullable String comment) {
+	public int markDeciding(UUID id, String managerId, boolean approved, @Nullable String comment) {
 		return this.jdbc.sql("""
 				update expense_claim
-				set status = ?, decided_by = ?, decision_comment = ?, updated_at = now()
+				set status = ?, decided_by = ?, decision_approved = ?, decision_comment = ?, updated_at = now()
 				where id = ? and status = ?
 				""")
-			.params(ClaimStatus.DECIDING.name(), managerId, comment, id, ClaimStatus.PENDING_APPROVAL.name())
+			.params(ClaimStatus.DECIDING.name(), managerId, approved, comment, id, ClaimStatus.PENDING_APPROVAL.name())
 			.update();
+	}
+
+	/**
+	 * 관리자 결정 전에 멈춘 본인 청구를 다시 실행하려고 RECEIVED로 선점한다. 대상은 FAILED이거나, RECEIVED인 채
+	 * {@link #STALE_AFTER}보다 오래 멈춘 건이다. 동시에 두 번 불러도 한 번만 1을 돌려준다.
+	 */
+	public int claimForRetry(UUID id, String employeeId) {
+		return this.jdbc.sql("""
+				update expense_claim set status = 'RECEIVED', updated_at = now()
+				where id = ? and employee_id = ? and decided_by is null
+				  and (status = 'FAILED'
+				       or (status = 'RECEIVED' and updated_at < now() - make_interval(secs => ?)))
+				""").params(id, employeeId, STALE_AFTER.toSeconds()).update();
+	}
+
+	/**
+	 * 관리자 결정이 실행에 전달되는 도중 멈춘 청구를 같은 관리자가 다시 이어 가려고 DECIDING으로 선점한다. 대상은 결정이
+	 * 기록된 FAILED이거나, DECIDING인 채 {@link #STALE_AFTER}보다 오래 멈춘 건이다. 동시에 두 번 불러도 한 번만 1을 돌려준다.
+	 */
+	public int claimDecisionForRetry(UUID id, String managerId) {
+		return this.jdbc.sql("""
+				update expense_claim set status = 'DECIDING', updated_at = now()
+				where id = ? and decided_by = ? and decision_approved is not null
+				  and (status = 'FAILED'
+				       or (status = 'DECIDING' and updated_at < now() - make_interval(secs => ?)))
+				""").params(id, managerId, STALE_AFTER.toSeconds()).update();
 	}
 
 	/** 해당 관리자가 승인해야 하는 승인 대기 청구를 오래된 순으로 돌려준다. */
@@ -142,7 +177,8 @@ public class ClaimRepository {
 		return this.jdbc.sql("""
 				select c.id, c.session_id, c.employee_id, c.status, c.receipt_text, c.memo, c.reference_date,
 				       c.extracted::text as extracted, c.verdict, c.reasons::text as reasons,
-				       c.approval_question, c.decided_by, c.decision_comment, c.review_notes::text as review_notes
+				       c.approval_question, c.decided_by, c.decision_comment, c.decision_approved,
+				       c.review_notes::text as review_notes
 				from expense_claim c join employee e on e.id = c.employee_id
 				where c.status = ? and e.manager_id = ?
 				order by c.created_at
@@ -194,6 +230,7 @@ public class ClaimRepository {
 				(verdict != null) ? Verdict.valueOf(verdict) : null,
 				(reasonsJson != null) ? this.jsonMapper.readValue(reasonsJson, REASONS) : List.of(),
 				rs.getString("approval_question"), rs.getString("decided_by"), rs.getString("decision_comment"),
+				rs.getObject("decision_approved", Boolean.class),
 				(notesJson != null) ? this.jsonMapper.readValue(notesJson, PolicyNotes.class) : null);
 	}
 

@@ -51,4 +51,10 @@ class ClaimController {
 		return ResponseEntity.of(this.service.find(principal.getName(), id));
 	}
 
+	/** 관리자 결정 전에 실패했거나 멈춘 본인 신청을 다시 실행한다. 대상이 아니면 409, 남의 신청이면 404다. */
+	@PostMapping("/{id}/retry")
+	ClaimView retry(Principal principal, @PathVariable UUID id) {
+		return this.service.retry(principal.getName(), id);
+	}
+
 }
