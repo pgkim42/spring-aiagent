@@ -2,10 +2,8 @@ package dev.pgkim.expense.agent;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -22,8 +20,6 @@ import dev.pgkim.expense.domain.DuplicateCheck;
 import dev.pgkim.expense.domain.ExpensePolicy;
 import dev.pgkim.expense.domain.ExtractedExpense;
 import dev.pgkim.expense.domain.PolicyRepository;
-import dev.pgkim.expense.domain.Reason;
-import dev.pgkim.expense.domain.ReasonCode;
 import dev.pgkim.expense.domain.Verdict;
 import dev.pgkim.expense.policy.DuplicateDetector;
 import dev.pgkim.expense.policy.PolicyEvaluator;
@@ -204,16 +200,10 @@ public class ClaimAgentFactory {
 			.action((dup, ctx) -> {
 				ExtractedExpense extracted = ctx.getRoot().getStorage().get(EXTRACTED);
 				ClaimRequest request = ctx.getRoot().getStorage().get(CLAIM_REQUEST);
-				Assessment assessment;
-				List<Reason> violations = violations(extracted);
-				if (!violations.isEmpty()) {
-					assessment = new Assessment(extracted, Verdict.NEEDS_INFO, violations);
-				}
-				else {
-					ExpensePolicy policyRow = (extracted.category() == null) ? null
-							: this.policyRepository.findByCategory(extracted.category()).orElse(null);
-					assessment = this.policyEvaluator.evaluate(extracted, policyRow, dup, request.referenceDate());
-				}
+				ExpensePolicy policyRow = (extracted.category() == null) ? null
+						: this.policyRepository.findByCategory(extracted.category()).orElse(null);
+				Assessment assessment = this.policyEvaluator.evaluate(extracted, policyRow, dup,
+						request.referenceDate());
 				// 재개 후 applyDecision이 판정 결과를 꺼내 쓸 수 있도록 실행 저장소에 남긴다.
 				ctx.getRoot().getStorage().set(ASSESSMENT, assessment);
 				return assessment;
@@ -365,18 +355,6 @@ public class ClaimAgentFactory {
 		catch (IOException ex) {
 			throw new UncheckedIOException(ex);
 		}
-	}
-
-	/** 모델 출력이 형식 제약을 어기면 값이 있어도 신뢰하지 않는다. */
-	private static List<Reason> violations(ExtractedExpense e) {
-		List<Reason> reasons = new ArrayList<>();
-		if (e.amount() != null && e.amount().compareTo(BigDecimal.ZERO) <= 0) {
-			reasons.add(new Reason(ReasonCode.MISSING_FIELD, "amount: 금액이 올바르지 않습니다"));
-		}
-		if (e.currency() != null && !e.currency().matches("^[A-Z]{3}$")) {
-			reasons.add(new Reason(ReasonCode.MISSING_FIELD, "currency: 통화 코드가 올바르지 않습니다"));
-		}
-		return reasons;
 	}
 
 	private static ClaimStatus statusOf(Verdict verdict) {

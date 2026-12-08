@@ -221,11 +221,44 @@ class PolicyEvaluatorTest {
 		assertThat(codes(a)).containsExactly(ReasonCode.FOREIGN_CURRENCY);
 	}
 
-	@Test
-	void currencyComparisonIgnoresCase() {
-		Assessment a = eval(meal("1000", "krw", WEEKDAY_NOON, List.of("alice")), MEAL);
+	@ParameterizedTest
+	@ValueSource(strings = { "krw", "US$", "원" })
+	void malformedCurrencyCodeNeedsInfo(String currency) {
+		Assessment a = eval(meal("1000", currency, WEEKDAY_NOON, List.of("alice")), MEAL);
 
-		assertThat(a.verdict()).isEqualTo(Verdict.AUTO_APPROVE);
+		assertThat(a.verdict()).isEqualTo(Verdict.NEEDS_INFO);
+		assertThat(codes(a)).containsExactly(ReasonCode.MISSING_FIELD);
+		assertThat(a.reasons().get(0).message()).startsWith("currency:");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "0", "-1000" })
+	void nonPositiveAmountNeedsInfo(String amount) {
+		Assessment a = eval(meal(amount, "KRW", WEEKDAY_NOON, List.of("alice")), MEAL);
+
+		assertThat(a.verdict()).isEqualTo(Verdict.NEEDS_INFO);
+		assertThat(codes(a)).containsExactly(ReasonCode.MISSING_FIELD);
+		assertThat(a.reasons().get(0).message()).startsWith("amount:");
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "17.8, KRW", "63.2, KRW", "1800.5, JPY", "12.505, USD" })
+	void amountFinerThanCurrencyUnitNeedsInfo(String amount, String currency) {
+		Assessment a = eval(meal(amount, currency, WEEKDAY_NOON, List.of("alice")), MEAL);
+
+		assertThat(a.verdict()).isEqualTo(Verdict.NEEDS_INFO);
+		assertThat(codes(a)).containsExactly(ReasonCode.MISSING_FIELD);
+		assertThat(a.reasons().get(0).message()).startsWith("amount: " + currency);
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "17800.00, KRW, AUTO_APPROVE", "12.50, USD, NEEDS_APPROVAL", "1800, JPY, NEEDS_APPROVAL",
+			"9.995, ABC, NEEDS_APPROVAL" })
+	void amountWithinCurrencyUnitIsJudgedByPolicy(String amount, String currency, Verdict verdict) {
+		Assessment a = eval(meal(amount, currency, WEEKDAY_NOON, List.of("alice")), MEAL);
+
+		assertThat(a.verdict()).isEqualTo(verdict);
+		assertThat(codes(a)).doesNotContain(ReasonCode.MISSING_FIELD);
 	}
 
 	@Test
