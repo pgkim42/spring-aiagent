@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""CORD v2 test 분할에서 금액 추출 평가셋(src/test/resources/eval/cord-receipts.jsonl)을 만든다.
+"""CORD v2 분할 하나에서 금액 추출 평가셋(src/test/resources/eval/cord-<분할>-receipts.jsonl)을 만든다.
 
 CORD v2(https://huggingface.co/datasets/naver-clova-ix/cord-v2, CC BY 4.0, NAVER Clova)는 인도네시아 영수증
 사진과 사람이 붙인 OCR 단어, 필드 라벨을 담고 있다. 이 스크립트는 사진은 받지 않고, 라벨된 OCR 단어를 원래 줄
 순서대로 이어 영수증 텍스트를 만들고, total.total_price 라벨을 정답 금액으로 바꾼다. 합계 라벨이 없는 영수증은 뺀다.
+test 분할은 평가와 개선에 쓰고, validation 분할은 프롬프트를 고치는 동안 보지 않는 보류셋으로 쓴다.
 
-표준 라이브러리만 쓴다. 실행: python3 scripts/build-cord-eval.py
+표준 라이브러리만 쓴다. 실행: python3 scripts/build-cord-eval.py [test|validation] (기본값 test)
 """
 
 import json
@@ -15,9 +16,9 @@ import urllib.request
 from pathlib import Path
 
 DATASET = "naver-clova-ix/cord-v2"
-SPLIT = "test"
+SPLITS = ("test", "validation")
 PAGE = 10
-OUTPUT = Path(__file__).resolve().parent.parent / "src/test/resources/eval/cord-receipts.jsonl"
+RESOURCES = Path(__file__).resolve().parent.parent / "src/test/resources/eval"
 
 
 def fetch_json(url):
@@ -25,13 +26,13 @@ def fetch_json(url):
         return json.load(response)
 
 
-def fetch_rows():
+def fetch_rows(split):
     rows = []
     offset = 0
     while True:
         page = fetch_json(
             f"https://datasets-server.huggingface.co/rows?dataset={DATASET}&config=default"
-            f"&split={SPLIT}&offset={offset}&length={PAGE}")
+            f"&split={split}&offset={offset}&length={PAGE}")
         rows.extend(r["row"]["ground_truth"] for r in page["rows"])
         offset += PAGE
         if offset >= page["num_rows_total"]:
@@ -79,8 +80,12 @@ def format_tags(raw):
 
 
 def main():
+    split = sys.argv[1] if len(sys.argv) > 1 else "test"
+    if split not in SPLITS:
+        sys.exit(f"분할은 {', '.join(SPLITS)} 중 하나다: {split}")
+    output = RESOURCES / f"cord-{split}-receipts.jsonl"
     revision = fetch_json(f"https://huggingface.co/api/datasets/{DATASET}")["sha"]
-    rows = fetch_rows()
+    rows = fetch_rows(split)
     lines = []
     skipped = []
     for index, raw_gt in enumerate(rows):
@@ -91,15 +96,15 @@ def main():
             skipped.append(index)
             continue
         lines.append(json.dumps({
-            "id": f"cord-{SPLIT}-{index:03d}",
-            "source": {"dataset": DATASET, "revision": revision, "split": SPLIT, "index": index},
+            "id": f"cord-{split}-{index:03d}",
+            "source": {"dataset": DATASET, "revision": revision, "split": split, "index": index},
             "receiptText": receipt_text(gt),
             "rawTotal": raw_total,
             "expectedAmount": parse_amount(raw_total),
             "tags": format_tags(raw_total),
         }, ensure_ascii=False))
-    OUTPUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"{OUTPUT}: {len(lines)}건 (revision {revision}), 합계 라벨 없음 {len(skipped)}건 제외 {skipped}",
+    output.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"{output}: {len(lines)}건 (revision {revision}), 합계 라벨 없음 {len(skipped)}건 제외 {skipped}",
           file=sys.stderr)
 
 

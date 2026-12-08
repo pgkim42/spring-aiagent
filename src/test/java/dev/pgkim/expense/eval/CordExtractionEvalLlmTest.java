@@ -33,18 +33,19 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 실제 영수증(CORD v2 test 분할) OCR 텍스트로 금액 추출을 평가하는 하네스. 라벨이 합계뿐이라 금액만 채점하고, 틀린 답은
+ * 실제 영수증(CORD v2) OCR 텍스트로 금액 추출을 평가하는 하네스. 라벨이 합계뿐이라 금액만 채점하고, 틀린 답은
  * 천 단위 구분자 오독, 본문의 다른 숫자 선택, 본문에 없는 숫자, 금액 없음, 실행 실패로 나눈다.
- * {@code ./gradlew llmTest --tests '*CordExtractionEvalLlmTest'}로 실행하고, {@code -Deval.cord.limit=N}(앞 N건만),
- * {@code -Deval.cord.minAmountAccuracy=0.9}(기본값)을 지원한다. 기본값은 "null" 문자열 수정 뒤 기준선(0.937)보다 3~4건 낮게
- * 잡아 한두 건의 흔들림은 통과시키고 프롬프트나 변환이 크게 망가지면 실패하게 했다.
+ * {@code ./gradlew llmTest --tests '*CordExtractionEvalLlmTest'}로 실행하고, {@code -Deval.cord.split=validation}(보류셋,
+ * 기본값 test), {@code -Deval.cord.limit=N}(앞 N건만), {@code -Deval.cord.minAmountAccuracy=0.9}(기본값)을 지원한다.
+ * 기본값은 구분자 규칙을 넣은 뒤 기준선(test 1.000, validation 0.990)보다 넉넉히 낮게 잡아, 모델 호출이 가끔 끊기는 실패는
+ * 통과시키고 프롬프트나 변환이 크게 망가지면 실패하게 했다.
  */
 @Tag("llm")
 @Import({ TestcontainersConfiguration.class, TestClockConfiguration.class })
 @SpringBootTest
 class CordExtractionEvalLlmTest {
 
-	private static final Path REPORT_DIR = Path.of("build", "reports", "llm-eval-cord");
+	private static final Path REPORT_ROOT = Path.of("build", "reports", "llm-eval-cord");
 
 	private static final Pattern NUMBER = Pattern.compile("\\d[\\d.,]*\\d|\\d");
 
@@ -59,7 +60,8 @@ class CordExtractionEvalLlmTest {
 
 	@Test
 	void evaluate() throws IOException {
-		List<CordCase> all = CordCase.load(this.jsonMapper);
+		String split = System.getProperty("eval.cord.split", "test");
+		List<CordCase> all = CordCase.load(this.jsonMapper, split);
 		List<CordCase> cases = all.subList(0, Math.min(all.size(), Integer.getInteger("eval.cord.limit", all.size())));
 		double minAmountAccuracy = Double.parseDouble(System.getProperty("eval.cord.minAmountAccuracy", "0.9"));
 
@@ -75,10 +77,11 @@ class CordExtractionEvalLlmTest {
 					s.completionTokens()));
 		}
 
-		Files.createDirectories(REPORT_DIR);
-		Files.writeString(REPORT_DIR.resolve("results.json"),
+		Path reportDir = REPORT_ROOT.resolve(split);
+		Files.createDirectories(reportDir);
+		Files.writeString(reportDir.resolve("results.json"),
 				this.jsonMapper.writerWithDefaultPrettyPrinter().writeValueAsString(results), StandardCharsets.UTF_8);
-		Files.writeString(REPORT_DIR.resolve("summary.md"), summary(results), StandardCharsets.UTF_8);
+		Files.writeString(reportDir.resolve("summary.md"), summary(split, results), StandardCharsets.UTF_8);
 
 		double amountAccuracy = ratio(results, (r) -> r.kind() == AmountOutcome.CORRECT);
 		assertThat(amountAccuracy).as("CORD 금액 정확도 %.3f 가 기준 %.3f 미만", amountAccuracy, minAmountAccuracy)
@@ -112,12 +115,12 @@ class CordExtractionEvalLlmTest {
 		return numbers;
 	}
 
-	private static String summary(List<CordResult> results) {
+	private static String summary(String split, List<CordResult> results) {
 		StringBuilder sb = new StringBuilder();
 		sb.append("# CORD 실제 영수증 금액 추출 평가\n\n");
 		sb.append("- 케이스 %d건, 1회 실행 (기준일 2026-12-05)\n".formatted(results.size()));
 		sb.append("- 실행 모델: `%s`\n".formatted(System.getenv().getOrDefault("EXPENSE_AGENT_MODEL", "(기본값)")));
-		sb.append("- 데이터: CORD v2 test 분할 (NAVER Clova, CC BY 4.0, "
+		sb.append("- 데이터: CORD v2 %s 분할 (NAVER Clova, CC BY 4.0, ".formatted(split)
 				+ "https://huggingface.co/datasets/naver-clova-ix/cord-v2). 인도네시아 영수증이라 금액 단위는 루피아다.\n\n");
 
 		sb.append("## 지표\n\n| 지표 | 값 |\n|---|---|\n");

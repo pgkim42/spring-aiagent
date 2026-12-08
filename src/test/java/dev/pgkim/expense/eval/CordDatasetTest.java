@@ -18,8 +18,9 @@ import org.junit.jupiter.params.provider.MethodSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * CORD 평가셋({@code /eval/cord-receipts.jsonl})의 정답 라벨 검증. 생성 스크립트와 따로 구현한 규칙으로 합계 표기를 다시
- * 금액으로 바꿔 정답과 같은지, 그 표기가 영수증 텍스트에 실제로 있는지, 앱 입력 제한 안에 드는지 확인한다. 모델과 DB를 쓰지 않는다.
+ * CORD 평가셋({@code /eval/cord-<분할>-receipts.jsonl}, test와 보류셋 validation)의 정답 라벨 검증. 생성 스크립트와 따로
+ * 구현한 규칙으로 합계 표기를 다시 금액으로 바꿔 정답과 같은지, 그 표기가 영수증 텍스트에 실제로 있는지, 앱 입력 제한 안에 드는지
+ * 확인한다. 모델과 DB를 쓰지 않는다.
  */
 class CordDatasetTest {
 
@@ -37,11 +38,13 @@ class CordDatasetTest {
 		assertThat(c.id()).isEqualTo("cord-%s-%03d".formatted(c.source().split(), c.source().index()));
 	}
 
-	@Test
-	void idsAreUniqueAndSourceIsPinned() throws IOException {
-		List<CordCase> cases = CordCase.load(JsonMapper.builder().build());
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("splits")
+	void idsAreUniqueAndSourceIsPinned(String split) throws IOException {
+		List<CordCase> cases = CordCase.load(JsonMapper.builder().build(), split);
 		Set<String> ids = new HashSet<>();
 		assertThat(cases).allSatisfy((c) -> assertThat(ids.add(c.id())).as("중복 id %s", c.id()).isTrue());
+		assertThat(cases).extracting((c) -> c.source().split()).containsOnly(split);
 		assertThat(cases).extracting((c) -> c.source().revision()).containsOnly(cases.getFirst().source().revision());
 	}
 
@@ -57,7 +60,16 @@ class CordDatasetTest {
 	}
 
 	static Stream<Arguments> cases() throws IOException {
-		return CordCase.load(JsonMapper.builder().build()).stream().map((c) -> Arguments.of(c.id(), c));
+		JsonMapper mapper = JsonMapper.builder().build();
+		Stream.Builder<Arguments> all = Stream.builder();
+		for (String split : CordCase.SPLITS) {
+			CordCase.load(mapper, split).forEach((c) -> all.add(Arguments.of(c.id(), c)));
+		}
+		return all.build();
+	}
+
+	static Stream<String> splits() {
+		return CordCase.SPLITS.stream();
 	}
 
 	/** 'Rp' 접두어와 끝의 두 자리 소수를 떼고, 남은 점과 쉼표는 천 단위 구분자로 본다. */

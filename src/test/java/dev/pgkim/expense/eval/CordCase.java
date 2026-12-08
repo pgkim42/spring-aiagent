@@ -10,7 +10,7 @@ import java.util.List;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * cord-receipts.jsonl 한 줄. CORD v2(NAVER Clova, CC BY 4.0)의 실제 인도네시아 영수증 OCR 텍스트와 사람이 붙인 합계 라벨이다.
+ * cord-&lt;분할&gt;-receipts.jsonl 한 줄. CORD v2(NAVER Clova, CC BY 4.0)의 실제 인도네시아 영수증 OCR 텍스트와 사람이 붙인 합계 라벨이다.
  * 라벨은 합계 금액뿐이라 가맹점, 일시, 카테고리, 판정은 평가하지 않는다. {@code scripts/build-cord-eval.py}가 만든다.
  *
  * @param rawTotal 영수증에 찍힌 합계 표기 그대로(예: {@code Rp. 91,000})
@@ -20,12 +20,14 @@ import tools.jackson.databind.json.JsonMapper;
 record CordCase(String id, Source source, String receiptText, String rawTotal, BigDecimal expectedAmount,
 		List<String> tags) {
 
-	static final String RESOURCE = "/eval/cord-receipts.jsonl";
+	/** 평가와 개선에 쓰는 test 분할과, 개선하는 동안 보지 않는 보류셋 validation 분할. */
+	static final List<String> SPLITS = List.of("test", "validation");
 
-	static List<CordCase> load(JsonMapper mapper) throws IOException {
-		try (InputStream in = CordCase.class.getResourceAsStream(RESOURCE)) {
+	static List<CordCase> load(JsonMapper mapper, String split) throws IOException {
+		String resource = "/eval/cord-%s-receipts.jsonl".formatted(split);
+		try (InputStream in = CordCase.class.getResourceAsStream(resource)) {
 			if (in == null) {
-				throw new IOException(RESOURCE + " 없음");
+				throw new IOException(resource + " 없음");
 			}
 			List<CordCase> cases = new ArrayList<>();
 			for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
