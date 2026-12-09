@@ -29,6 +29,7 @@
 				<label class="user-option"><input type="radio" name="username" value="carol"><span><strong>carol</strong> 직원 · 팀장 bob</span></label>
 				<label class="user-option"><input type="radio" name="username" value="bob"><span><strong>bob</strong> 팀장 · alice, carol 승인</span></label>
 				<label class="user-option"><input type="radio" name="username" value="dave"><span><strong>dave</strong> 팀장 · bob 승인</span></label>
+				<label class="user-option"><input type="radio" name="username" value="cardco"><span><strong>cardco</strong> 카드사 시스템 · 승인 내역 전송</span></label>
 			</fieldset>
 			<label class="field">비밀번호
 				<input type="password" name="password" value="pass" autocomplete="current-password" required>
@@ -43,6 +44,7 @@
 		<nav class="tabs" role="tablist" aria-label="화면">
 			<button type="button" role="tab" id="tab-claims" aria-controls="panel-claims" aria-selected="true">내 신청</button>
 			<button type="button" role="tab" id="tab-approvals" aria-controls="panel-approvals" aria-selected="false" hidden>승인함 <span class="count" id="approval-count"></span></button>
+			<button type="button" role="tab" id="tab-issuer" aria-controls="panel-issuer" aria-selected="false" hidden>카드사</button>
 			<button type="button" role="tab" id="tab-assistant" aria-controls="panel-assistant" aria-selected="false">도우미</button>
 		</nav>
 
@@ -52,15 +54,24 @@
 				<div class="stack">
 					<form class="panel stack" id="claim-form">
 						<h2>새 신청</h2>
-						<div class="samples" aria-label="샘플 영수증">
+						<div class="stack tight">
+							<div class="row-between">
+								<span class="group-title" id="cards-title">결제한 카드 승인 내역 <span class="muted small">신청할 건을 하나 고르세요</span></span>
+								<button type="button" class="btn btn-quiet" id="cards-refresh">새로고침</button>
+							</div>
+							<div class="card-options" id="card-list" role="radiogroup" aria-labelledby="cards-title"></div>
+						</div>
+						<div class="samples" id="samples" role="group" aria-label="샘플 영수증">
 							<span class="muted">샘플:</span>
-							<button type="button" class="chip-btn" data-sample="taxi">택시(자동 승인)</button>
-							<button type="button" class="chip-btn" data-sample="dinner">고액 회식(승인 필요)</button>
-							<button type="button" class="chip-btn" data-sample="lunch">참석자 없는 식사(정보 필요)</button>
-							<button type="button" class="chip-btn" data-sample="card">카드번호 포함(마스킹)</button>
+							<button type="button" class="chip-btn" data-sample="match" disabled>카드와 일치(자동 승인)</button>
+							<button type="button" class="chip-btn" data-sample="dinner" disabled>회식 메모(참석자 있음)</button>
+							<button type="button" class="chip-btn" data-sample="lunch" disabled>참석자 없는 식사</button>
+							<button type="button" class="chip-btn" data-sample="card" disabled>카드번호 포함(마스킹)</button>
+							<button type="button" class="chip-btn" data-sample="mismatch" disabled>금액이 카드와 다름(대사 불일치)</button>
+							<span class="muted small" id="samples-hint">카드 승인 내역을 고르면 그 건에 맞춘 샘플을 쓸 수 있습니다.</span>
 						</div>
 						<label class="field">영수증 텍스트
-							<textarea name="receiptText" rows="4" maxlength="4000" required placeholder="예: 카카오T 택시 2026-12-04 08:10 판교역→본사 결제 18,500원"></textarea>
+							<textarea name="receiptText" rows="4" maxlength="4000" required placeholder="예: 카카오T 택시 2026-12-04 08:15 판교역→본사 결제 18,200원"></textarea>
 						</label>
 						<label class="field"><span>메모 <span class="muted">(참석자, 목적)</span></span>
 							<input type="text" name="memo" maxlength="500" placeholder="예: 팀 회식, 참석: 김철수, 이영희">
@@ -105,6 +116,60 @@
 				<h2>멈춘 결정</h2>
 				<p class="muted">내가 승인이나 반려를 눌렀는데 처리 도중 실패했거나 멈춘 건입니다. 결정은 바꿀 수 없고, 같은 결정으로 다시 이어 갑니다.</p>
 				<div id="stuck-list" class="stack"></div>
+			</div>
+		</section>
+
+		<!-- 카드사 -->
+		<section class="tab-panel" id="panel-issuer" role="tabpanel" aria-labelledby="tab-issuer" hidden>
+			<div class="columns">
+				<div class="stack">
+					<form class="panel stack" id="issuer-form" novalidate>
+						<h2>카드 승인 내역 전송</h2>
+						<p class="muted">카드사가 승인 내역을 보내면 직원이 그 건으로 경비를 신청합니다. 금액, 통화, 시각, 가맹점은 영수증이 아니라 이 내역이 기준입니다.</p>
+						<div class="samples" role="group" aria-label="승인 내역 프리셋">
+							<span class="muted">프리셋:</span>
+							<button type="button" class="chip-btn" data-preset="taxi">택시</button>
+							<button type="button" class="chip-btn" data-preset="dinner">고액 회식</button>
+							<button type="button" class="chip-btn" data-preset="lunch">점심</button>
+							<button type="button" class="chip-btn" data-preset="books">도서</button>
+						</div>
+						<div class="form-grid">
+							<label class="field">직원
+								<select name="employeeId">
+									<option value="alice">alice</option>
+									<option value="carol">carol</option>
+									<option value="bob">bob</option>
+									<option value="dave">dave</option>
+								</select>
+							</label>
+							<label class="field">가맹점
+								<input type="text" name="merchant" maxlength="200" autocomplete="off">
+							</label>
+							<label class="field">금액
+								<input type="text" name="amount" inputmode="decimal" autocomplete="off">
+							</label>
+							<label class="field">통화
+								<input type="text" name="currency" value="KRW" maxlength="3" autocomplete="off">
+							</label>
+							<label class="field">승인 시각
+								<input type="datetime-local" name="approvedAt">
+							</label>
+							<label class="field"><span>승인번호 <span class="muted">(자동 생성, 수정 가능)</span></span>
+								<input type="text" name="approvalNo" maxlength="64" autocomplete="off">
+							</label>
+						</div>
+						<p class="message" id="issuer-result" role="status" hidden></p>
+						<div class="row-actions">
+							<button type="submit" class="btn btn-primary" id="issuer-submit"><span class="label">승인 내역 전송</span><span class="spinner" aria-hidden="true"></span></button>
+							<button type="button" class="btn btn-quiet" id="issuer-resend" disabled>마지막 승인 그대로 다시 보내기</button>
+						</div>
+					</form>
+				</div>
+				<section class="panel stack" aria-labelledby="issuer-sent-title">
+					<h2 id="issuer-sent-title">이 세션에서 보낸 승인 내역</h2>
+					<p class="muted small">같은 승인번호를 같은 내용으로 다시 보내면 새로 만들지 않고 처음 저장한 내역을 돌려줍니다(200). 내용이 다르면 거절됩니다(409).</p>
+					<div id="issuer-sent"></div>
+				</section>
 			</div>
 		</section>
 

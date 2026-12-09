@@ -49,6 +49,8 @@ class CordExtractionEvalLlmTest {
 
 	private static final Pattern NUMBER = Pattern.compile("\\d[\\d.,]*\\d|\\d");
 
+	private static final String CORD_APPROVED_AT = "2026-12-04T12:00";
+
 	@Autowired
 	ClaimService claimService;
 
@@ -68,7 +70,10 @@ class CordExtractionEvalLlmTest {
 		EvalSubmitter submitter = new EvalSubmitter(this.claimService, this.jdbc);
 		List<CordResult> results = new ArrayList<>();
 		for (CordCase c : cases) {
-			EvalSubmitter.Submission s = submitter.submit(c.receiptText(), null);
+			// CORD는 인도네시아 영수증이라 카드 승인 통화는 루피아다. 라벨이 합계뿐이라 승인 시각과 가맹점은 고정값을 쓴다.
+			EvalSubmitter.Submission s = submitter.submit(
+					new EvalCase.Card(c.expectedAmount(), "IDR", CORD_APPROVED_AT, "CORD-" + c.id()), c.receiptText(),
+					null);
 			ExtractedExpense actual = s.extracted();
 			BigDecimal amount = (actual != null) ? actual.amount() : null;
 			AmountOutcome kind = (s.view() == null) ? AmountOutcome.RUN_FAILED : classify(c, amount);

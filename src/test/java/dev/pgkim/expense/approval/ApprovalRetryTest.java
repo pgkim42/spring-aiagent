@@ -106,7 +106,7 @@ class ApprovalRetryTest {
 
 	/** 승인했지만 ERP 장애로 지급 노드가 실패해 FAILED로 끝난 청구. */
 	private UUID approvedButPaymentFailed() throws Exception {
-		UUID id = idOf(submitMeal(mvc, model, "alice").andExpect(jsonPath("$.status").value("PENDING_APPROVAL")));
+		UUID id = idOf(submitMeal(mvc, model, jdbc, "alice").andExpect(jsonPath("$.status").value("PENDING_APPROVAL")));
 		doThrow(new IllegalStateException("erp down")).when(this.erp).requestPayment(any(PaymentCommand.class));
 		decide(mvc, "bob", id, true, "ok").andExpect(status().is5xxServerError());
 		reset(this.erp);
@@ -175,7 +175,7 @@ class ApprovalRetryTest {
 
 	@Test
 	void stuckRejectionEndsRejectedAndIsNeverPaid() throws Exception {
-		UUID id = idOf(submitMeal(mvc, model, "alice"));
+		UUID id = idOf(submitMeal(mvc, model, jdbc, "alice"));
 		// 결정을 기록한 직후, 실행에 전달하기 전에 프로세스가 죽은 상황.
 		claims.markDeciding(id, "bob", false, "no");
 
@@ -190,7 +190,7 @@ class ApprovalRetryTest {
 
 	@Test
 	void stuckApprovalIsPaid() throws Exception {
-		UUID id = idOf(submitMeal(mvc, model, "alice"));
+		UUID id = idOf(submitMeal(mvc, model, jdbc, "alice"));
 		claims.markDeciding(id, "bob", true, "ok");
 		makeStale(id);
 
@@ -200,7 +200,7 @@ class ApprovalRetryTest {
 
 	@Test
 	void finishedRunWithoutRecordedOutcomeIsSettledWithoutPayingAgain() throws Exception {
-		UUID id = idOf(submitMeal(mvc, model, "alice"));
+		UUID id = idOf(submitMeal(mvc, model, jdbc, "alice"));
 		claims.markDeciding(id, "bob", true, "ok");
 		// 재개가 지급까지 끝냈지만 결과를 기록하기 전에 프로세스가 죽은 상황. 끝난 실행은 체크포인트가 없다.
 		ClaimDecision decision = agent
@@ -216,7 +216,7 @@ class ApprovalRetryTest {
 
 	@Test
 	void decisionRecordedBeforeV6IsNotRetried() throws Exception {
-		UUID id = idOf(submitMeal(mvc, model, "alice"));
+		UUID id = idOf(submitMeal(mvc, model, jdbc, "alice"));
 		// V6 이전에 결정된 건은 승인/반려 값이 없다. 결정을 짐작해 이어 가지 않는다.
 		jdbc.sql("""
 				update expense_claim set status = 'FAILED', decided_by = 'bob', decision_approved = null

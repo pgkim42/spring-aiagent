@@ -5,9 +5,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
+import dev.pgkim.expense.domain.CardTransaction;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -19,6 +21,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -41,6 +44,9 @@ class ClaimMetricsTest {
 	MockMvc mvc;
 
 	@Autowired
+	JdbcClient jdbc;
+
+	@Autowired
 	MeterRegistry registry;
 
 	ScriptedChatModel model;
@@ -55,14 +61,15 @@ class ClaimMetricsTest {
 		double paidBefore = paidCount();
 		long timerBefore = timerCount();
 		String merchant = "지표택시-" + UUID.randomUUID();
-		model.reply("""
+		String extraction = """
 				{"amount":8700,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"%s","category":"TAXI","attendees":[],"note":null}"""
-			.formatted(merchant));
+			.formatted(merchant);
+		model.reply(extraction);
+		CardTransaction card = TestCards.matching(jdbc, "alice", extraction);
 
 		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("""
-					{"receiptText":"택시 영수증 %s 8,700원"}""".formatted(merchant)))
+			.content(TestCards.claimBody(card, "택시 영수증 %s 8,700원".formatted(merchant))))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PAID"));
 

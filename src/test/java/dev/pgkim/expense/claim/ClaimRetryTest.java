@@ -7,11 +7,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
 import dev.pgkim.expense.agent.ClaimDecision;
 import dev.pgkim.expense.agent.ClaimRequest;
+import dev.pgkim.expense.domain.CardTransaction;
 import dev.pgkim.expense.domain.ClaimRepository;
 import dev.pgkim.expense.domain.ClaimStatus;
 
@@ -80,11 +82,21 @@ class ClaimRetryTest {
 			.formatted(amount, merchant);
 	}
 
-	/** 처리 중에 프로세스가 죽은 것처럼 RECEIVED 청구를 하나 만든다. */
+	/** 처리 중에 프로세스가 죽은 것처럼 RECEIVED 청구를 하나 만든다. 카드 승인 건은 {@link #taxiReply}와 같은 값이다. */
 	private UUID insertReceived(String merchant, int amount) {
 		UUID id = UUID.randomUUID();
-		claims.insert(id, "claim-" + id, "alice", "택시 영수증 " + merchant + " " + amount + "원", null, REFERENCE_DATE);
+		CardTransaction card = TestCards.matching(jdbc, "alice", taxiReply(amount, merchant));
+		claims.insert("claim-" + id,
+				new ClaimRequest(id, card, "택시 영수증 " + merchant + " " + amount + "원", null, REFERENCE_DATE));
 		return id;
+	}
+
+	/** 모델이 {@link #taxiReply}로 읽을 영수증을, 같은 값의 카드 승인 건으로 신청한다. */
+	private ResultActions submitTaxi(int amount, String merchant, String receipt) throws Exception {
+		CardTransaction card = TestCards.matching(jdbc, "alice", taxiReply(amount, merchant));
+		return mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(TestCards.claimBody(card, receipt)));
 	}
 
 	private void makeStale(UUID id) {
@@ -115,11 +127,7 @@ class ClaimRetryTest {
 		int amount = 15_000 + SEQ.incrementAndGet() * 10;
 		String receipt = "택시 영수증 재시도택시 " + amount + "원";
 		model.failure("boom");
-		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
-			.contentType(MediaType.APPLICATION_JSON)
-			.content("""
-					{"receiptText":"%s"}""".formatted(receipt)))
-			.andExpect(status().isBadGateway());
+		submitTaxi(amount, "재시도택시", receipt).andExpect(status().isBadGateway());
 		UUID id = jdbc.sql("select id from expense_claim where receipt_text = ?")
 			.param(receipt)
 			.query(UUID.class)
@@ -154,7 +162,8 @@ class ClaimRetryTest {
 		model.reply(taxiReply(amount, "기록누락택시"));
 		// 실행은 지급까지 끝났지만 결과를 기록하기 전에 연결이 끊겨 FAILED로 남은 상황.
 		ClaimDecision decision = agent
-			.result(new ClaimRequest(id, "택시 영수증 기록누락택시 " + amount + "원", null, REFERENCE_DATE),
+			.result(new ClaimRequest(id, claims.findById(id).orElseThrow().card(), "택시 영수증 기록누락택시 " + amount + "원",
+					null, REFERENCE_DATE),
 					new RunIdentification("claim-" + id, id.toString()))
 			.output();
 		assertThat(decision.status()).isEqualTo(ClaimStatus.PAID);
@@ -179,10 +188,7 @@ class ClaimRetryTest {
 
 		int paidAmount = 19_000 + SEQ.incrementAndGet() * 10;
 		model.reply(taxiReply(paidAmount, "끝난택시"));
-		String body = mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
-			.contentType(MediaType.APPLICATION_JSON)
-			.content("""
-					{"receiptText":"택시 영수증 끝난택시 %d원"}""".formatted(paidAmount)))
+		String body = submitTaxi(paidAmount, "끝난택시", "택시 영수증 끝난택시 %d원".formatted(paidAmount))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PAID"))
 			.andReturn()

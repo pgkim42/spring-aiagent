@@ -8,10 +8,12 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
 import dev.pgkim.expense.agent.NodePathRecorder.RecordingNodeListener;
+import dev.pgkim.expense.domain.CardTransaction;
 
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,6 +21,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -45,6 +48,9 @@ class ClaimGraphTest {
 	@Autowired
 	MockMvc mvc;
 
+	@Autowired
+	JdbcClient jdbc;
+
 	ScriptedChatModel model;
 
 	@BeforeEach
@@ -53,11 +59,12 @@ class ClaimGraphTest {
 		recorder.clear();
 	}
 
-	private ResultActions submit(String user, String receiptText, String memo) throws Exception {
-		String memoJson = memo == null ? "null" : "\"" + memo + "\"";
+	/** 모델이 읽을 값({@code extraction})과 같은 카드 승인 건으로 신청한다. */
+	private ResultActions submit(String user, String extraction, String receiptText) throws Exception {
+		CardTransaction card = TestCards.matching(jdbc, user, extraction);
 		return mvc.perform(post("/api/claims").with(httpBasic(user, "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("{\"receiptText\":\"" + receiptText + "\",\"memo\":" + memoJson + "}"));
+			.content(TestCards.claimBody(card, receiptText)));
 	}
 
 	private static String finalJson(int amount, String merchant, String category, String attendees, String note) {
@@ -75,9 +82,10 @@ class ClaimGraphTest {
 	@Test
 	void toolCallLoopRunsInsideExtractSubgraphBeforeEvaluate() throws Exception {
 		model.replyWithToolCall("lookupMerchant", "{\"name\":\"카카오T\"}");
-		model.reply(finalJson(12100, "카카오T", "TAXI", "[]", "null"));
+		String extraction = finalJson(12100, "카카오T", "TAXI", "[]", "null");
+		model.reply(extraction);
 
-		submit("alice", "택시 graph-loop 12,100원", null)
+		submit("alice", extraction, "택시 graph-loop 12,100원")
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PAID"));
 
@@ -102,26 +110,12 @@ class ClaimGraphTest {
 	}
 
 	@Test
-	void sameMerchantAmountAndTimeTwiceIsSuspectedDuplicate() throws Exception {
-		String json = finalJson(13370, "중복택시", "TAXI", "[]", "null");
-		model.reply(json);
-		submit("alice", "택시 duplicate-first 13,370원", null)
-			.andExpect(status().isCreated())
-			.andExpect(jsonPath("$.status").value("PAID"));
-
-		model.reply(json);
-		submit("alice", "택시 duplicate-second 13,370원 재제출", null)
-			.andExpect(status().isCreated())
-			.andExpect(jsonPath("$.status").value("PENDING_APPROVAL"))
-			.andExpect(jsonPath("$.reasons[*].code").value(org.hamcrest.Matchers.hasItem("DUPLICATE_SUSPECTED")));
-	}
-
-	@Test
 	void nullTextFromModelIsUnknownNotFailure() throws Exception {
-		model.reply("{\"amount\":24000,\"currency\":\"null\",\"spentAt\":\"null\",\"merchant\":\"null\","
-				+ "\"category\":\"MEAL\",\"attendees\":[],\"note\":null}");
+		String extraction = "{\"amount\":24000,\"currency\":\"null\",\"spentAt\":\"null\",\"merchant\":\"null\","
+				+ "\"category\":\"MEAL\",\"attendees\":[],\"note\":null}";
+		model.reply(extraction);
 
-		submit("alice", "TOTAL 24.000", null)
+		submit("alice", extraction, "TOTAL 24.000")
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("NEEDS_INFO"))
 			.andExpect(jsonPath("$.extracted.spentAt").doesNotExist())

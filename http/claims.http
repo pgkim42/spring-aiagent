@@ -1,9 +1,28 @@
-### 택시 영수증 제출 (alice) - 자동 승인 기대
+### 카드 승인 내역 받기 (cardco) - 택시 12,000원
+POST http://localhost:8080/api/card-feed/approvals
+Authorization: Basic cardco pass
+Content-Type: application/json
+
+{
+  "approvalNo": "CLAIMS-TAXI-{{$random.uuid}}",
+  "employeeId": "alice",
+  "amount": 12000,
+  "currency": "KRW",
+  "approvedAt": "2026-12-04T08:10:00",
+  "merchant": "(주)카카오모빌리티"
+}
+
+> {%
+	client.global.set("cardId", response.body.id);
+%}
+
+### 그 승인 건으로 택시 영수증 제출 (alice) - 자동 승인 기대
 POST http://localhost:8080/api/claims
 Authorization: Basic alice pass
 Content-Type: application/json
 
 {
+  "cardTransactionId": "{{cardId}}",
   "receiptText": "카카오T 택시 2026-12-04 08:10 12,000원",
   "memo": "고객사 방문"
 }
@@ -12,13 +31,42 @@ Content-Type: application/json
 	client.global.set("claimId", response.body.id);
 %}
 
-### 고액 식대 제출 (alice) - 승인 필요 기대
+### 같은 승인 건으로 다시 제출 (alice) - 409
 POST http://localhost:8080/api/claims
 Authorization: Basic alice pass
 Content-Type: application/json
 
 {
-  "receiptText": "한식당 2026-12-04 12:30 80,000원 참석: 김철수",
+  "cardTransactionId": "{{cardId}}",
+  "receiptText": "카카오T 택시 2026-12-04 08:10 12,000원"
+}
+
+### 카드 승인 내역 받기 (cardco) - 식대 80,000원
+POST http://localhost:8080/api/card-feed/approvals
+Authorization: Basic cardco pass
+Content-Type: application/json
+
+{
+  "approvalNo": "CLAIMS-MEAL-{{$random.uuid}}",
+  "employeeId": "alice",
+  "amount": 80000,
+  "currency": "KRW",
+  "approvedAt": "2026-12-04T12:30:00",
+  "merchant": "한식당"
+}
+
+> {%
+	client.global.set("cardId", response.body.id);
+%}
+
+### 영수증 금액이 카드와 다른 고액 식대 제출 (alice) - 승인 필요(OVER_LIMIT, RECEIPT_MISMATCH) 기대
+POST http://localhost:8080/api/claims
+Authorization: Basic alice pass
+Content-Type: application/json
+
+{
+  "cardTransactionId": "{{cardId}}",
+  "receiptText": "한식당 2026-12-04 12:30 60,000원 참석: 김철수",
   "memo": "팀 점심"
 }
 

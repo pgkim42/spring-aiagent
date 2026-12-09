@@ -6,9 +6,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
+import dev.pgkim.expense.domain.CardTransaction;
 
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.ai.chat.messages.Message;
@@ -64,13 +66,14 @@ class PiiMaskingTest {
 		// 표식에 숫자를 넣지 않는다. 무작위 UUID의 숫자가 카드번호처럼 이어지면 마스킹되어 행을 찾을 수 없게 된다.
 		String marker = "pii-meal-marker";
 		int amount = 300_000 + SEQ.incrementAndGet() * 10;
-		model.reply("""
+		String extraction = """
 				{"amount":%d,"currency":"KRW","spentAt":"2026-12-04T19:00:00","merchant":"%s","category":"MEAL","attendees":["김철수"],"note":null}"""
-			.formatted(amount, marker));
+			.formatted(amount, marker);
+		model.reply(extraction);
 
 		MvcResult result = mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(body(marker, amount)))
+			.content(body(extraction, marker, amount)))
 			.andExpect(status().isCreated())
 			.andReturn();
 		assertThat(result.getResponse().getContentAsString()).contains("PENDING_APPROVAL");
@@ -82,11 +85,12 @@ class PiiMaskingTest {
 	void autoApprovedClaimKeepsNoRawCardAnywhere() throws Exception {
 		String marker = "pii-taxi-marker";
 		int amount = 10_000 + SEQ.incrementAndGet() * 10;
-		model.reply(taxiReply(marker, amount));
+		String extraction = taxiReply(marker, amount);
+		model.reply(extraction);
 
 		MvcResult result = mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(body(marker, amount)))
+			.content(body(extraction, marker, amount)))
 			.andExpect(status().isCreated())
 			.andReturn();
 		assertThat(result.getResponse().getContentAsString()).contains("PAID");
@@ -98,12 +102,13 @@ class PiiMaskingTest {
 	void streamedClaimKeepsNoRawCardAnywhere() throws Exception {
 		String marker = "pii-stream-marker";
 		int amount = 10_000 + SEQ.incrementAndGet() * 10;
-		model.reply(taxiReply(marker, amount));
+		String extraction = taxiReply(marker, amount);
+		model.reply(extraction);
 
 		MvcResult started = mvc.perform(post("/api/claims/stream").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.accept(MediaType.TEXT_EVENT_STREAM)
-			.content(body(marker, amount)))
+			.content(body(extraction, marker, amount)))
 			.andExpect(request().asyncStarted())
 			.andReturn();
 		mvc.perform(asyncDispatch(started)).andExpect(status().isOk());
@@ -117,10 +122,11 @@ class PiiMaskingTest {
 			.formatted(amount, merchant);
 	}
 
-	private static String body(String marker, int amount) {
-		return """
-				{"receiptText":"영수증 %s %d원 카드 %s","memo":"메모 %s 카드 %s"}"""
-			.formatted(marker, amount, RAW_CARD, marker, RAW_CARD);
+	/** 모델이 {@code extraction}으로 읽을, 카드번호가 섞인 영수증과 메모를 같은 값의 카드 승인 건으로 신청하는 본문. */
+	private String body(String extraction, String marker, int amount) {
+		CardTransaction card = TestCards.matching(jdbc, "alice", extraction);
+		return TestCards.claimBody(card, "영수증 %s %d원 카드 %s".formatted(marker, amount, RAW_CARD),
+				"메모 %s 카드 %s".formatted(marker, RAW_CARD));
 	}
 
 	private void assertNoRawCard(String marker, boolean checkpointExpected) {

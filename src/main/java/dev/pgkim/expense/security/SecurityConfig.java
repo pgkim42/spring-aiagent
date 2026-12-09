@@ -26,7 +26,9 @@ public class SecurityConfig {
 				user("alice", "EMPLOYEE"),
 				user("carol", "EMPLOYEE"),
 				user("bob", "MANAGER", "EMPLOYEE"),
-				user("dave", "MANAGER", "EMPLOYEE"));
+				user("dave", "MANAGER", "EMPLOYEE"),
+				// 카드사 시스템 계정. 승인 내역을 보내기만 하고 직원 API는 쓰지 못한다.
+				user("cardco", "CARD_ISSUER"));
 	}
 
 	private static UserDetails user(String username, String... roles) {
@@ -47,9 +49,11 @@ public class SecurityConfig {
 						.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
 						// 화면 파일(정적 HTML/JS/CSS)은 공개한다. 데이터는 화면이 /api를 Basic 인증으로 부를 때만 나간다.
 						.requestMatchers("/", "/index.html", "/ui/**").permitAll()
+						// 판정과 지급이 믿는 카드 승인 값은 카드사 계정만 넣을 수 있다. 직원이 넣을 수 있으면 영수증을 믿는 것과 같다.
+						.requestMatchers("/api/card-feed/**").hasRole("CARD_ISSUER")
 						.requestMatchers("/api/approvals/**").hasRole("MANAGER")
 						.requestMatchers("/actuator/**").hasRole("MANAGER")
-						.requestMatchers("/api/**").authenticated()
+						.requestMatchers("/api/**").hasRole("EMPLOYEE")
 						.anyRequest().denyAll());
 		return http.build();
 	}

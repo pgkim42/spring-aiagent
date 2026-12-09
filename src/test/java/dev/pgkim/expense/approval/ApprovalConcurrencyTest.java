@@ -22,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -46,6 +47,9 @@ class ApprovalConcurrencyTest {
 	@Autowired
 	MockMvc mvc;
 
+	@Autowired
+	JdbcClient jdbc;
+
 	ScriptedChatModel model;
 
 	@BeforeEach
@@ -55,7 +59,7 @@ class ApprovalConcurrencyTest {
 
 	@Test
 	void simultaneousApprovalsYieldExactlyOneSuccessAndOneConflict() throws Exception {
-		UUID id = idOf(submitMeal(mvc, model, "alice").andExpect(status().isCreated()));
+		UUID id = idOf(submitMeal(mvc, model, jdbc, "alice").andExpect(status().isCreated()));
 
 		CountDownLatch start = new CountDownLatch(1);
 		ExecutorService pool = Executors.newFixedThreadPool(2);

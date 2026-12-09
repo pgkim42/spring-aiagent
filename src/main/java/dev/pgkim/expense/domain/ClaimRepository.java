@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import dev.pgkim.expense.agent.ClaimRequest;
 import dev.pgkim.expense.agent.review.PolicyNotes;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.core.type.TypeReference;
@@ -22,9 +23,13 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ClaimRepository {
 
-	/** 청구 한 건의 저장 상태. {@code decisionApproved}는 관리자의 승인(true)/반려(false)이며 결정 전이거나 V6 이전 결정이면 null이다. */
-	public record ClaimRow(UUID id, String sessionId, String employeeId, ClaimStatus status, String receiptText,
-			@Nullable String memo, LocalDate referenceDate, @Nullable ExtractedExpense extracted,
+	/**
+	 * 청구 한 건의 저장 상태. {@code card}는 V7 이전 신청이면 null이다. {@code decisionApproved}는 관리자의 승인(true)/반려(false)이며
+	 * 결정 전이거나 V6 이전 결정이면 null이다.
+	 */
+	public record ClaimRow(UUID id, String sessionId, String employeeId, ClaimStatus status,
+			@Nullable CardTransaction card, String receiptText, @Nullable String memo, LocalDate referenceDate,
+			@Nullable ExtractedExpense extracted,
 			@Nullable Verdict verdict, List<Reason> reasons, @Nullable String approvalQuestion,
 			@Nullable String decidedBy, @Nullable String decisionComment, @Nullable Boolean decisionApproved,
 			@Nullable PolicyNotes reviewNotes) {
@@ -44,6 +49,17 @@ public class ClaimRepository {
 	private static final TypeReference<List<Reason>> REASONS = new TypeReference<>() {
 	};
 
+	/** {@link ClaimRow} 한 줄을 읽는 select와 from. 호출하는 쪽이 where 이하를 붙인다. */
+	private static final String SELECT_ROW = """
+			select c.id, c.session_id, c.employee_id, c.status, c.receipt_text, c.memo, c.reference_date,
+			       c.extracted::text as extracted, c.verdict, c.reasons::text as reasons,
+			       c.approval_question, c.decided_by, c.decision_comment, c.decision_approved,
+			       c.review_notes::text as review_notes,
+			       t.id as card_id, t.approval_no as card_approval_no, t.amount as card_amount,
+			       t.currency as card_currency, t.approved_at as card_approved_at, t.merchant_name as card_merchant
+			from expense_claim c left join card_transaction t on t.id = c.card_transaction_id
+			""";
+
 	private final JdbcClient jdbc;
 
 	private final JsonMapper jsonMapper;
@@ -53,24 +69,23 @@ public class ClaimRepository {
 		this.jsonMapper = jsonMapper;
 	}
 
-	public void insert(UUID id, String sessionId, String employeeId, String receiptText, @Nullable String memo,
-			LocalDate referenceDate) {
+	/**
+	 * 접수한 청구를 저장한다. 신청자는 카드 승인 건의 주인이다. 같은 카드 승인 건에 살아 있는 신청이 이미 있으면 V7의 유니크
+	 * 인덱스 때문에 {@link org.springframework.dao.DuplicateKeyException}이 난다.
+	 */
+	public void insert(String sessionId, ClaimRequest request) {
 		this.jdbc.sql("""
-				insert into expense_claim (id, session_id, employee_id, status, receipt_text, memo, reference_date)
-				values (?, ?, ?, ?, ?, ?, ?)
+				insert into expense_claim (id, session_id, employee_id, card_transaction_id, status, receipt_text, memo,
+				                           reference_date)
+				values (?, ?, ?, ?, ?, ?, ?, ?)
 				""")
-			.params(id, sessionId, employeeId, ClaimStatus.RECEIVED.name(), receiptText, memo, referenceDate)
+			.params(request.claimId(), sessionId, request.card().employeeId(), request.card().id(),
+					ClaimStatus.RECEIVED.name(), request.receiptText(), request.memo(), request.referenceDate())
 			.update();
 	}
 
 	public Optional<ClaimRow> findById(UUID id) {
-		return this.jdbc.sql("""
-				select id, session_id, employee_id, status, receipt_text, memo, reference_date,
-				       extracted::text as extracted, verdict, reasons::text as reasons,
-				       approval_question, decided_by, decision_comment, decision_approved,
-				       review_notes::text as review_notes
-				from expense_claim where id = ?
-				""").param(id).query(this::mapRow).optional();
+		return this.jdbc.sql(SELECT_ROW + "where c.id = ?").param(id).query(this::mapRow).optional();
 	}
 
 	public String findClaimant(UUID id) {
@@ -174,12 +189,8 @@ public class ClaimRepository {
 
 	/** 해당 관리자가 승인해야 하는 승인 대기 청구를 오래된 순으로 돌려준다. */
 	public List<ClaimRow> findPendingForManager(String managerId) {
-		return this.jdbc.sql("""
-				select c.id, c.session_id, c.employee_id, c.status, c.receipt_text, c.memo, c.reference_date,
-				       c.extracted::text as extracted, c.verdict, c.reasons::text as reasons,
-				       c.approval_question, c.decided_by, c.decision_comment, c.decision_approved,
-				       c.review_notes::text as review_notes
-				from expense_claim c join employee e on e.id = c.employee_id
+		return this.jdbc.sql(SELECT_ROW + """
+				join employee e on e.id = c.employee_id
 				where c.status = ? and e.manager_id = ?
 				order by c.created_at
 				""").params(ClaimStatus.PENDING_APPROVAL.name(), managerId).query(this::mapRow).list();
@@ -190,25 +201,21 @@ public class ClaimRepository {
 	 * 결정 값이 없는 V6 이전 결정은 재시도할 수 없으므로 빼고, DECIDING은 아직 처리 중일 수도 있어 그대로 보여 준다.
 	 */
 	public List<ClaimRow> findStuckDecisions(String managerId) {
-		return this.jdbc.sql("""
-				select id, session_id, employee_id, status, receipt_text, memo, reference_date,
-				       extracted::text as extracted, verdict, reasons::text as reasons,
-				       approval_question, decided_by, decision_comment, decision_approved,
-				       review_notes::text as review_notes
-				from expense_claim
-				where decided_by = ? and decision_approved is not null and status in ('FAILED', 'DECIDING')
-				order by updated_at
+		return this.jdbc.sql(SELECT_ROW + """
+				where c.decided_by = ? and c.decision_approved is not null and c.status in ('FAILED', 'DECIDING')
+				order by c.updated_at
 				""").param(managerId).query(this::mapRow).list();
 	}
 
-	/** 최근 신청 이력 한 건의 요약. */
+	/** 최근 신청 이력 한 건의 요약. 카드 승인 값을 보여 주고, 카드 승인 건이 없는 V7 이전 신청은 영수증에서 읽은 값을 보여 준다. */
 	public List<RecentClaim> findRecent(String employeeId, LocalDate since) {
 		return this.jdbc.sql("""
-				select id, status, (extracted->>'amount')::numeric as amount, extracted->>'merchant' as merchant,
-				       (extracted->>'spentAt')::timestamp as spent_at
-				from expense_claim
-				where employee_id = ? and reference_date >= ?
-				order by created_at desc
+				select c.id, c.status, coalesce(t.amount, (c.extracted->>'amount')::numeric) as amount,
+				       coalesce(t.merchant_name, c.extracted->>'merchant') as merchant,
+				       coalesce(t.approved_at, (c.extracted->>'spentAt')::timestamp) as spent_at
+				from expense_claim c left join card_transaction t on t.id = c.card_transaction_id
+				where c.employee_id = ? and c.reference_date >= ?
+				order by c.created_at desc
 				""")
 			.params(employeeId, since)
 			.query((rs, rowNum) -> new RecentClaim(rs.getObject("id", UUID.class),
@@ -217,30 +224,18 @@ public class ClaimRepository {
 			.list();
 	}
 
-	/** 같은 직원의 진행 중이거나 승인된 청구 중 금액·가맹점이 같고 사용 시각이 구간 안에 있는 것의 id. */
-	public List<UUID> findDuplicateCandidates(String employeeId, UUID excludeId, BigDecimal amount,
-			String normalizedMerchant, LocalDateTime from, LocalDateTime to) {
-		return this.jdbc.sql("""
-				select id from expense_claim
-				where employee_id = ? and id <> ?
-				  and (status not in ('REJECTED', 'CANCELLED', 'FAILED')
-				       or exists (select 1 from payment_request p where p.claim_id = expense_claim.id))
-				  and (extracted->>'amount')::numeric = ?
-				  and (extracted->>'spentAt')::timestamp between ? and ?
-				  and lower(regexp_replace(extracted->>'merchant', '\\s', '', 'g')) = ?
-				""")
-			.params(employeeId, excludeId, amount, from, to, normalizedMerchant)
-			.query((rs, rowNum) -> rs.getObject("id", UUID.class))
-			.list();
-	}
-
 	private ClaimRow mapRow(ResultSet rs, int rowNum) throws SQLException {
 		String extractedJson = rs.getString("extracted");
 		String reasonsJson = rs.getString("reasons");
 		String verdict = rs.getString("verdict");
 		String notesJson = rs.getString("review_notes");
-		return new ClaimRow(rs.getObject("id", UUID.class), rs.getString("session_id"), rs.getString("employee_id"),
-				ClaimStatus.valueOf(rs.getString("status")), rs.getString("receipt_text"), rs.getString("memo"),
+		String employeeId = rs.getString("employee_id");
+		UUID cardId = rs.getObject("card_id", UUID.class);
+		CardTransaction card = (cardId != null) ? new CardTransaction(cardId, rs.getString("card_approval_no"),
+				employeeId, rs.getBigDecimal("card_amount"), rs.getString("card_currency"),
+				rs.getObject("card_approved_at", LocalDateTime.class), rs.getString("card_merchant")) : null;
+		return new ClaimRow(rs.getObject("id", UUID.class), rs.getString("session_id"), employeeId,
+				ClaimStatus.valueOf(rs.getString("status")), card, rs.getString("receipt_text"), rs.getString("memo"),
 				rs.getObject("reference_date", LocalDate.class),
 				(extractedJson != null) ? this.jsonMapper.readValue(extractedJson, ExtractedExpense.class) : null,
 				(verdict != null) ? Verdict.valueOf(verdict) : null,

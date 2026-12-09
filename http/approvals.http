@@ -1,9 +1,28 @@
+### 카드 승인 내역 받기 (cardco) - 회식 200,000원
+POST http://localhost:8080/api/card-feed/approvals
+Authorization: Basic cardco pass
+Content-Type: application/json
+
+{
+  "approvalNo": "APPROVALS-MEAL-{{$random.uuid}}",
+  "employeeId": "alice",
+  "amount": 200000,
+  "currency": "KRW",
+  "approvedAt": "2026-12-04T19:00:00",
+  "merchant": "한식당"
+}
+
+> {%
+	client.global.set("cardId", response.body.id);
+%}
+
 ### 고액 식대 제출 (alice) - 승인 필요(PENDING_APPROVAL) 기대
 POST http://localhost:8080/api/claims
 Authorization: Basic alice pass
 Content-Type: application/json
 
 {
+  "cardTransactionId": "{{cardId}}",
   "receiptText": "한식당 2026-12-04 19:00 200,000원 참석: 김철수",
   "memo": "팀 회식"
 }

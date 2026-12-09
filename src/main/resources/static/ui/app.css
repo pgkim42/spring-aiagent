@@ -100,11 +100,22 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px; }
 /* 폼 */
 .field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
 .field .muted { font-weight: 400; }
-input[type="text"], input[type="password"], textarea {
+input[type="text"], input[type="password"], input[type="datetime-local"], select, textarea {
 	font: inherit; font-weight: 400; color: var(--ink); background: var(--surface);
 	border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-height: 44px; width: 100%;
 }
 textarea { resize: vertical; }
+select {
+	cursor: pointer; appearance: none; padding-right: 36px;
+	background-image: linear-gradient(45deg, transparent 50%, var(--ink-2) 50%), linear-gradient(135deg, var(--ink-2) 50%, transparent 50%);
+	background-position: calc(100% - 20px) 50%, calc(100% - 14px) 50%; background-size: 6px 6px; background-repeat: no-repeat;
+}
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.form-grid .field { min-width: 0; }
+.form-grid .field:last-child { grid-column: 1 / -1; }
+.row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.stack.tight { gap: 8px; }
+.group-title { font-weight: 600; }
 input::placeholder, textarea::placeholder { color: var(--ink-2); opacity: 0.85; }
 .check { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .check input { width: 18px; height: 18px; }
@@ -132,11 +143,25 @@ input::placeholder, textarea::placeholder { color: var(--ink-2); opacity: 0.85; 
 	font: inherit; font-size: 0.875rem; color: var(--ink); background: var(--neutral-wash);
 	border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; min-height: 32px; cursor: pointer;
 }
-.chip-btn:hover { border-color: var(--accent); }
+.chip-btn:hover:not(:disabled) { border-color: var(--accent); }
+.chip-btn:disabled { color: var(--ink-2); cursor: not-allowed; opacity: 0.6; }
 
 .message { padding: 10px 12px; border-radius: 8px; background: var(--neutral-wash); }
 .message.error { background: var(--danger-wash); color: var(--danger); }
 .message.ok { background: var(--ok-wash); color: var(--ok); }
+
+/* 카드 승인 내역 선택 */
+.card-options { display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.card-option {
+	display: flex; align-items: center; gap: 12px; padding: 10px 12px; min-height: 44px;
+	border: 1px solid var(--line); border-radius: 8px; cursor: pointer;
+}
+.card-option:has(input:checked) { background: var(--accent-wash); border-color: var(--accent); }
+.card-option input { flex: none; width: 18px; height: 18px; }
+.card-info { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; flex: 1; min-width: 0; }
+.card-info strong { font-weight: 600; }
+.card-amount { font-weight: 600; text-align: right; }
+.card-meta { grid-column: 1 / -1; font-variant-numeric: tabular-nums; }
 
 /* 탭 */
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 24px; overflow-x: auto; }
@@ -157,17 +182,19 @@ input::placeholder, textarea::placeholder { color: var(--ink-2); opacity: 0.85; 
 /* 목록 */
 .claim-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .claim-list li + li { border-top: 1px solid var(--line); }
-.claim-row {
+.claim-row, .sent-row {
 	display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) auto; gap: 4px 12px; align-items: center;
 	width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0;
 	padding: 12px 8px; border-radius: 8px; cursor: pointer; min-height: 44px;
 }
-.claim-row .status { justify-self: start; }
+.sent-row { cursor: default; padding: 12px 8px; }
+.sent-row .merchant { white-space: normal; }
+.claim-row .status, .sent-row .status { justify-self: start; }
 .claim-row:hover { background: var(--neutral-wash); }
 .claim-row[aria-current="true"] { background: var(--accent-wash); }
 .claim-row .merchant { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.claim-row .amount { font-variant-numeric: tabular-nums; font-weight: 600; }
-.claim-row .when { grid-column: 2 / 4; font-size: 0.875rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.claim-row .amount, .sent-row .amount { font-variant-numeric: tabular-nums; font-weight: 600; }
+.claim-row .when, .sent-row .when { grid-column: 2 / 4; font-size: 0.875rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .empty { color: var(--ink-2); padding: 12px 0; }
 
 /* 상세 */
@@ -176,6 +203,10 @@ input::placeholder, textarea::placeholder { color: var(--ink-2); opacity: 0.85; 
 .facts dt { color: var(--ink-2); }
 .facts dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .reasons { margin: 0; padding-left: 20px; }
+.fact-block { padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.tag { display: inline-block; font-size: 0.8125rem; font-weight: 600; padding: 0 8px; border-radius: 999px; white-space: nowrap; }
+.tag-warn { background: var(--warn-wash); color: var(--warn); }
+.reason-mismatch { font-weight: 600; }
 .notes { background: var(--neutral-wash); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
 .notes ul { margin: 0; padding-left: 20px; }
 .question { white-space: pre-wrap; margin: 0; font: inherit; background: var(--neutral-wash); border-radius: 8px; padding: 12px; }
@@ -206,6 +237,7 @@ details summary { cursor: pointer; color: var(--ink-2); min-height: 24px; }
 @media (max-width: 860px) {
 	main { padding: 16px; }
 	.columns { grid-template-columns: minmax(0, 1fr); }
+	.form-grid { grid-template-columns: minmax(0, 1fr); }
 	.topbar { padding: 12px 16px; }
 }
 @media (max-width: 480px) {

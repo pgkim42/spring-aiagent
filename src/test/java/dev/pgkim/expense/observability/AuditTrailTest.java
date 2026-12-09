@@ -7,9 +7,11 @@ import org.junit.jupiter.api.Test;
 
 import com.jayway.jsonpath.JsonPath;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
+import dev.pgkim.expense.domain.CardTransaction;
 
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -53,14 +55,15 @@ class AuditTrailTest {
 		String merchant = "감사택시-" + UUID.randomUUID();
 		model.usage(120, 30);
 		model.replyWithToolCall("lookupMerchant", "{\"name\":\"" + merchant + "\"}");
-		model.reply("""
+		String extraction = """
 				{"amount":9100,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"%s","category":"TAXI","attendees":[],"note":null}"""
-			.formatted(merchant));
+			.formatted(merchant);
+		model.reply(extraction);
+		CardTransaction card = TestCards.matching(jdbc, "alice", extraction);
 
 		String content = mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("""
-					{"receiptText":"택시 영수증 %s 9,100원"}""".formatted(merchant)))
+			.content(TestCards.claimBody(card, "택시 영수증 %s 9,100원".formatted(merchant))))
 			.andExpect(status().isCreated())
 			.andReturn()
 			.getResponse()

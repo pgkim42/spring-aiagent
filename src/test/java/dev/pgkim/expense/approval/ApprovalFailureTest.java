@@ -78,7 +78,7 @@ class ApprovalFailureTest {
 
 	@Test
 	void failedPaymentEndsAsFailedAndLaterRejectionIsConflict() throws Exception {
-		UUID id = idOf(submitMeal(mvc, model, "alice").andExpect(status().isCreated())
+		UUID id = idOf(submitMeal(mvc, model, jdbc, "alice").andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PENDING_APPROVAL")));
 		doThrow(new IllegalStateException("erp down")).when(this.erp).requestPayment(any(PaymentCommand.class));
 
@@ -101,7 +101,7 @@ class ApprovalFailureTest {
 
 	@Test
 	void managerCommentIsMaskedBeforeItIsStored() throws Exception {
-		UUID id = idOf(submitMeal(mvc, model, "alice").andExpect(status().isCreated()));
+		UUID id = idOf(submitMeal(mvc, model, jdbc, "alice").andExpect(status().isCreated()));
 
 		decide(mvc, "bob", id, true, "승인 " + RAW_CARD).andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("PAID"));

@@ -7,9 +7,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
+import dev.pgkim.expense.domain.CardTransaction;
 
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -61,13 +63,14 @@ class AssistantToolsAuthorizationTest {
 	private UUID pendingClaim(String user) throws Exception {
 		int amount = 300_000 + SEQ.incrementAndGet() * 10;
 		String merchant = "어시스턴트식당-" + UUID.randomUUID();
-		model.reply("""
+		String extraction = """
 				{"amount":%d,"currency":"KRW","spentAt":"2026-12-04T19:00:00","merchant":"%s","category":"MEAL","attendees":["김철수"],"note":null}"""
-			.formatted(amount, merchant));
+			.formatted(amount, merchant);
+		model.reply(extraction);
+		CardTransaction card = TestCards.matching(jdbc, user, extraction);
 		ResultActions created = mvc.perform(post("/api/claims").with(httpBasic(user, "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("""
-					{"receiptText":"식사 영수증 %s %d원"}""".formatted(merchant, amount)))
+			.content(TestCards.claimBody(card, "식사 영수증 %s %d원".formatted(merchant, amount))))
 			.andExpect(status().isCreated());
 		String body = created.andReturn().getResponse().getContentAsString();
 		UUID id = UUID.fromString(JSON.readTree(body).get("id").asString());

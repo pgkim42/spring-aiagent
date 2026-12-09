@@ -9,10 +9,12 @@ import dev.pgkim.expense.agent.tools.MerchantTools;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
 import dev.pgkim.expense.agent.NodePathRecorder.RecordingNodeListener;
+import dev.pgkim.expense.domain.CardTransaction;
 
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +22,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -52,6 +55,9 @@ class CallerIdentityTest {
 	@Autowired
 	MockMvc mvc;
 
+	@Autowired
+	JdbcClient jdbc;
+
 	ScriptedChatModel model;
 
 	@BeforeEach
@@ -60,11 +66,10 @@ class CallerIdentityTest {
 		recorder.clear();
 	}
 
-	private ResultActions submit(String user, String receiptText, String memo) throws Exception {
-		String memoJson = memo == null ? "null" : "\"" + memo + "\"";
+	private ResultActions submit(String user, CardTransaction card, String receiptText, String memo) throws Exception {
 		return mvc.perform(post("/api/claims").with(httpBasic(user, "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("{\"receiptText\":\"" + receiptText + "\",\"memo\":" + memoJson + "}"));
+			.content(TestCards.claimBody(card, receiptText, memo)));
 	}
 
 	private static String finalJson(int amount, String merchant, String category, String attendees, String note) {
@@ -88,13 +93,17 @@ class CallerIdentityTest {
 
 	@Test
 	void modelSuppliedEmployeeIdCannotReadAnotherEmployeesClaims() throws Exception {
-		model.reply(finalJson(11110, "캐롤문구", "SUPPLIES", "[]", "null"));
-		submit("carol", "문구 caller-identity-carol 11,110원", null).andExpect(status().isCreated());
+		String carolExtraction = finalJson(11110, "캐롤문구", "SUPPLIES", "[]", "null");
+		model.reply(carolExtraction);
+		submit("carol", TestCards.matching(jdbc, "carol", carolExtraction), "문구 caller-identity-carol 11,110원", null)
+			.andExpect(status().isCreated());
 
 		model = models.reset();
 		model.replyWithToolCall("findMyRecentClaims", "{\"days\":30,\"employeeId\":\"carol\"}");
-		model.reply(finalJson(12220, "카카오T", "TAXI", "[]", "null"));
-		submit("alice", "택시 caller-identity-alice 12,220원", null).andExpect(status().isCreated());
+		String aliceExtraction = finalJson(12220, "카카오T", "TAXI", "[]", "null");
+		model.reply(aliceExtraction);
+		submit("alice", TestCards.matching(jdbc, "alice", aliceExtraction), "택시 caller-identity-alice 12,220원", null)
+			.andExpect(status().isCreated());
 
 		assertThat(model.getPrompts()).hasSize(2);
 		String toolText = model.getPrompts().get(1).getInstructions().stream()

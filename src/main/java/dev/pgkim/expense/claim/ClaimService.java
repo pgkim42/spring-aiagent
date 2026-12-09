@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -15,6 +16,8 @@ import dev.pgkim.expense.agent.ApprovalRequest;
 import dev.pgkim.expense.agent.ClaimDecision;
 import dev.pgkim.expense.agent.ClaimRequest;
 import dev.pgkim.expense.domain.Assessment;
+import dev.pgkim.expense.domain.CardTransaction;
+import dev.pgkim.expense.domain.CardTransactionRepository;
 import dev.pgkim.expense.domain.ClaimRepository;
 import dev.pgkim.expense.domain.ClaimStatus;
 import dev.pgkim.expense.domain.EmployeeRepository;
@@ -38,6 +41,7 @@ import org.springframework.ai.agent.graph.NodeEvent;
 import org.springframework.ai.agent.model.ModelEvent;
 import org.springframework.ai.agent.tools.ToolEvent;
 import org.springframework.ai.chat.model.frame.ChatModelFrame;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -69,9 +73,12 @@ public class ClaimService {
 
 	private final CheckpointStore checkpointStore;
 
+	private final CardTransactionRepository cards;
+
 	public ClaimService(Agent<ClaimRequest, ClaimDecision> claimAgent, ClaimRepository claims,
 			EmployeeRepository employees, Clock clock, ClaimMetrics metrics, JsonMapper jsonMapper,
-			FakeErpClient erpClient, CheckpointStore checkpointStore) {
+			FakeErpClient erpClient, CheckpointStore checkpointStore, CardTransactionRepository cards) {
+		this.cards = cards;
 		this.claimAgent = claimAgent;
 		this.claims = claims;
 		this.employees = employees;
@@ -95,15 +102,21 @@ public class ClaimService {
 
 	}
 
+	/** 남의 카드 승인 건이거나 없는 건이면 404, 이미 살아 있는 신청이 붙은 승인 건이면 409다. */
 	private Prepared prepare(String username, ClaimInput input) {
+		CardTransaction card = this.cards.findOwned(input.cardTransactionId(), username)
+			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "카드 승인 내역을 찾을 수 없습니다"));
 		UUID id = UUID.randomUUID();
 		String sessionId = "claim-" + id;
-		LocalDate referenceDate = LocalDate.now(this.clock);
-		String receiptText = PiiMasker.mask(input.receiptText());
-		String memo = PiiMasker.mask(input.memo());
-		this.claims.insert(id, sessionId, username, receiptText, memo, referenceDate);
-		return new Prepared(id, new ClaimRequest(id, receiptText, memo, referenceDate),
-				new RunIdentification(sessionId, id.toString()));
+		ClaimRequest request = new ClaimRequest(id, card, PiiMasker.mask(input.receiptText()),
+				PiiMasker.mask(input.memo()), LocalDate.now(this.clock));
+		try {
+			this.claims.insert(sessionId, request);
+		}
+		catch (DuplicateKeyException ex) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 신청한 카드 승인 내역입니다");
+		}
+		return new Prepared(id, request, new RunIdentification(sessionId, id.toString()));
 	}
 
 	public ClaimView submit(String username, ClaimInput input) {
@@ -132,8 +145,10 @@ public class ClaimService {
 			this.metrics.recordOutcome(ClaimStatus.PAID);
 			return ClaimView.from(this.claims.findById(id).orElseThrow());
 		}
-		// 저장된 영수증은 입구에서 이미 마스킹됐다. 기준일도 처음 신청한 날을 그대로 쓴다.
-		return execute(id, new ClaimRequest(id, row.receiptText(), row.memo(), row.referenceDate()), runId);
+		// 저장된 영수증은 입구에서 이미 마스킹됐다. 기준일도 처음 신청한 날을 그대로 쓴다. 카드 승인 건이 없는 V7 이전 신청 중
+		// 재시도 대상(지급 기록 없는 FAILED, RECEIVED)은 V7이 모두 취소했으므로 여기까지 오는 행에는 카드 승인 건이 있다.
+		CardTransaction card = Objects.requireNonNull(row.card(), "카드 승인 내역 없는 신청: " + id);
+		return execute(id, new ClaimRequest(id, card, row.receiptText(), row.memo(), row.referenceDate()), runId);
 	}
 
 	/** 실행 한 번을 끝까지 돌리고 결과를 기록한다. 이미 체크포인트가 있는 실행이면 그 지점부터 이어 간다. */

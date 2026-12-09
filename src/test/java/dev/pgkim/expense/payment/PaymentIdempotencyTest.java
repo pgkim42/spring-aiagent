@@ -8,9 +8,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
+import dev.pgkim.expense.domain.CardTransaction;
 import dev.pgkim.expense.agent.ClaimAgentFactory;
 import dev.pgkim.expense.agent.ClaimDecision;
 import dev.pgkim.expense.agent.ClaimRequest;
@@ -105,8 +107,11 @@ class PaymentIdempotencyTest {
 		String merchant = "결제크래시택시-" + UUID.randomUUID();
 		String receipt = "택시 영수증 " + merchant + " 15,500원";
 		LocalDate referenceDate = LocalDate.of(2026, 12, 5);
-		claimRepository.insert(id, "claim-" + id, "alice", receipt, null, referenceDate);
-		model.reply(taxiJson(15_500, merchant));
+		String extraction = taxiJson(15_500, merchant);
+		ClaimRequest request = new ClaimRequest(id, TestCards.matching(jdbc, "alice", extraction), receipt, null,
+				referenceDate);
+		claimRepository.insert("claim-" + id, request);
+		model.reply(extraction);
 
 		AtomicInteger payExecutions = new AtomicInteger();
 		NodeInterceptor crashOnFirstPay = (jp, node, input, ctx) -> {
@@ -123,7 +128,6 @@ class PaymentIdempotencyTest {
 		// CheckpointFeature보다 안쪽에 설치되므로, 예외는 pay 체크포인트가 저장되기 전에 난다.
 		Agent<ClaimRequest, ClaimDecision> agent = factory.create(checkpointStore,
 				List.<AgentInterceptor<?>>of(crashOnFirstPay));
-		ClaimRequest request = new ClaimRequest(id, receipt, null, referenceDate);
 		RunIdentification runId = new RunIdentification("claim-" + id, id.toString());
 
 		assertThatThrownBy(() -> agent.result(request, runId)).isInstanceOf(RunException.class)
@@ -148,13 +152,14 @@ class PaymentIdempotencyTest {
 	void doubleApprovalPaysOnlyOnce() throws Exception {
 		int amount = 300_000 + SEQ.incrementAndGet() * 10;
 		String merchant = "결제이중승인식당-" + UUID.randomUUID();
-		model.reply("""
+		String extraction = """
 				{"amount":%d,"currency":"KRW","spentAt":"2026-12-04T19:00:00","merchant":"%s","category":"MEAL","attendees":["김철수"],"note":null}"""
-			.formatted(amount, merchant));
+			.formatted(amount, merchant);
+		model.reply(extraction);
+		CardTransaction card = TestCards.matching(jdbc, "alice", extraction);
 		ResultActions submitted = mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("""
-					{"receiptText":"식사 영수증 %s %d원"}""".formatted(merchant, amount)));
+			.content(TestCards.claimBody(card, "식사 영수증 %s %d원".formatted(merchant, amount))));
 		submitted.andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDING_APPROVAL"));
 		UUID id = UUID.fromString(
 				JSON.readTree(submitted.andReturn().getResponse().getContentAsString()).get("id").asString());
@@ -168,12 +173,13 @@ class PaymentIdempotencyTest {
 	@Test
 	void autoApprovedSubmitIsPaid() throws Exception {
 		String merchant = "결제자동승인택시-" + UUID.randomUUID();
-		model.reply(taxiJson(14_200, merchant));
+		String extraction = taxiJson(14_200, merchant);
+		model.reply(extraction);
+		CardTransaction card = TestCards.matching(jdbc, "alice", extraction);
 
 		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("""
-					{"receiptText":"택시 영수증 %s 14,200원"}""".formatted(merchant)))
+			.content(TestCards.claimBody(card, "택시 영수증 %s 14,200원".formatted(merchant))))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PAID"));
 	}

@@ -1,14 +1,16 @@
 package dev.pgkim.expense.claim;
 
-import java.time.LocalDate;
 import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
+import dev.pgkim.expense.agent.ClaimRequest;
+import dev.pgkim.expense.domain.CardTransaction;
 import dev.pgkim.expense.domain.ClaimRepository;
 
 import org.springframework.ai.agent.test.ScriptedChatModel;
@@ -56,12 +58,11 @@ class ClaimStreamApiTest {
 		model = models.reset();
 	}
 
-	private String stream(String receiptText) throws Exception {
+	private String stream(CardTransaction card, String receiptText) throws Exception {
 		MvcResult started = mvc.perform(post("/api/claims/stream").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
 			.accept(MediaType.TEXT_EVENT_STREAM)
-			.content("""
-					{"receiptText":"%s"}""".formatted(receiptText)))
+			.content(TestCards.claimBody(card, receiptText)))
 			.andExpect(request().asyncStarted())
 			.andReturn();
 		return mvc.perform(asyncDispatch(started)).andReturn().getResponse().getContentAsString();
@@ -76,11 +77,12 @@ class ClaimStreamApiTest {
 
 	@Test
 	void autoApprovedClaimStreamsNodesThenResult() throws Exception {
-		model.reply("""
-				{"amount":12700,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"스트림택시","category":"TAXI","attendees":[],"note":null}""");
+		String extraction = """
+				{"amount":12700,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"스트림택시","category":"TAXI","attendees":[],"note":null}""";
+		model.reply(extraction);
 		String receipt = "택시 영수증 stream-taxi 12,700원";
 
-		String body = stream(receipt);
+		String body = stream(TestCards.matching(jdbc, "alice", extraction), receipt);
 
 		assertThat(body).contains("event:node");
 		assertThat(body).contains("event:result");
@@ -91,11 +93,12 @@ class ClaimStreamApiTest {
 
 	@Test
 	void claimNeedingApprovalEndsWithInterrupted() throws Exception {
-		model.reply("""
-				{"amount":83300,"currency":"KRW","spentAt":"2026-12-04T12:30:00","merchant":"스트림식당","category":"MEAL","attendees":["김철수"],"note":null}""");
+		String extraction = """
+				{"amount":83300,"currency":"KRW","spentAt":"2026-12-04T12:30:00","merchant":"스트림식당","category":"MEAL","attendees":["김철수"],"note":null}""";
+		model.reply(extraction);
 		String receipt = "식사 영수증 stream-meal 83,300원";
 
-		String body = stream(receipt);
+		String body = stream(TestCards.matching(jdbc, "alice", extraction), receipt);
 
 		assertThat(body).contains("event:interrupted");
 		assertThat(body).doesNotContain("event:result");
@@ -109,7 +112,7 @@ class ClaimStreamApiTest {
 		model.failure("boom");
 		String receipt = "영수증 stream-failure 12,900원";
 
-		String body = stream(receipt);
+		String body = stream(TestCards.issue(jdbc, "alice"), receipt);
 
 		assertThat(body).contains("event:error");
 		assertThat(body).contains("/problems/model-failure");
@@ -118,8 +121,9 @@ class ClaimStreamApiTest {
 
 	@Test
 	void clientCancelMarksReceivedClaimFailed() {
-		UUID id = UUID.randomUUID();
-		claims.insert(id, "claim-" + id, "alice", "영수증 stream-cancel 13,100원", null, LocalDate.of(2026, 12, 5));
+		ClaimRequest request = TestCards.claimRequest(jdbc, "alice", "영수증 stream-cancel 13,100원");
+		UUID id = request.claimId();
+		claims.insert("claim-" + id, request);
 
 		service.cancelledByClient(id);
 

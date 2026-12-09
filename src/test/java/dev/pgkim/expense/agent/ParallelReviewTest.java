@@ -7,9 +7,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
+import dev.pgkim.expense.domain.CardTransaction;
 
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.ai.chat.messages.Message;
@@ -28,7 +30,6 @@ import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
-import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
@@ -74,11 +75,13 @@ class ParallelReviewTest {
 			.formatted(amount, time, merchant, category, attendees);
 	}
 
-	private ResultActions submit(String receiptText) throws Exception {
+	/** 모델이 읽을 값({@code extraction})을 스크립트하고, 같은 값의 카드 승인 건으로 신청한다. */
+	private ResultActions submit(String extraction, String receiptText) throws Exception {
+		model.reply(extraction);
+		CardTransaction card = TestCards.matching(jdbc, "alice", extraction);
 		return mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("""
-					{"receiptText":"%s"}""".formatted(receiptText)));
+			.content(TestCards.claimBody(card, receiptText)));
 	}
 
 	private static int uniqueAmount(int base) {
@@ -108,14 +111,14 @@ class ParallelReviewTest {
 	void autoApprovedClaimSkipsTheReviewer() throws Exception {
 		String merchant = "자동택시-" + UUID.randomUUID();
 		int amount = uniqueAmount(10_000);
-		model.reply(reply(amount, merchant, "TAXI", "[]", "08:10:00"));
+		String extraction = reply(amount, merchant, "TAXI", "[]", "08:10:00");
 
-		ResultActions result = submit("택시 영수증 " + merchant + " " + amount + "원")
+		ResultActions result = submit(extraction, "택시 영수증 " + merchant + " " + amount + "원")
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PAID"))
 			.andExpect(jsonPath("$.reviewNotes", nullValue()));
 
-		assertThat(completedNodes(result)).contains("duplicate", "evaluate", "finish", "pay")
+		assertThat(completedNodes(result)).contains("evaluate", "finish", "pay")
 			.doesNotContain("review", "policy", "question", "prepareApproval");
 		assertThat(models.reviewer().prompts()).isEmpty();
 	}
@@ -124,9 +127,9 @@ class ParallelReviewTest {
 	void reviewNotesReachTheApprovalQuestion() throws Exception {
 		String merchant = "병렬식당-" + UUID.randomUUID();
 		int amount = uniqueAmount(250_000);
-		model.reply(reply(amount, merchant, "MEAL", "[\"김철수\"]", "19:00:00"));
+		String extraction = reply(amount, merchant, "MEAL", "[\"김철수\"]", "19:00:00");
 
-		ResultActions result = submit("식사 영수증 " + merchant + " " + amount + "원").andExpect(status().isCreated())
+		ResultActions result = submit(extraction, "식사 영수증 " + merchant + " " + amount + "원").andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PENDING_APPROVAL"))
 			.andExpect(jsonPath("$.approvalQuestion", containsString("검토 의견(테스트)")))
 			.andExpect(jsonPath("$.reviewNotes.summary").value("검토 의견(테스트)"));
@@ -144,9 +147,9 @@ class ParallelReviewTest {
 		models.reviewer().alwaysFail();
 		String merchant = "실패식당-" + UUID.randomUUID();
 		int amount = uniqueAmount(260_000);
-		model.reply(reply(amount, merchant, "MEAL", "[\"김철수\"]", "19:10:00"));
+		String extraction = reply(amount, merchant, "MEAL", "[\"김철수\"]", "19:10:00");
 
-		submit("식사 영수증 " + merchant + " " + amount + "원").andExpect(status().isCreated())
+		submit(extraction, "식사 영수증 " + merchant + " " + amount + "원").andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PENDING_APPROVAL"))
 			.andExpect(jsonPath("$.reviewNotes", nullValue()))
 			.andExpect(jsonPath("$.approvalQuestion", containsString("한도 50,000원 초과")))
@@ -158,30 +161,15 @@ class ParallelReviewTest {
 	void reviewerPromptsNeverContainRawCardNumber() throws Exception {
 		String merchant = "카드식당-" + UUID.randomUUID();
 		int amount = uniqueAmount(270_000);
-		model.reply(reply(amount, merchant, "MEAL", "[\"김철수\"]", "19:20:00"));
+		String extraction = reply(amount, merchant, "MEAL", "[\"김철수\"]", "19:20:00");
 
-		submit("식사 영수증 " + merchant + " " + amount + "원 카드 " + RAW_CARD).andExpect(status().isCreated())
+		submit(extraction, "식사 영수증 " + merchant + " " + amount + "원 카드 " + RAW_CARD).andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PENDING_APPROVAL"));
 
 		List<Prompt> prompts = models.reviewer().prompts();
 		assertThat(prompts).isNotEmpty();
 		assertThat(prompts.stream().flatMap(p -> p.getInstructions().stream()).map(Message::getText))
 			.noneMatch(t -> t != null && t.contains(RAW_CARD));
-	}
-
-	@Test
-	void duplicateIsDetectedBeforeTheDecision() throws Exception {
-		String merchant = "중복택시-" + UUID.randomUUID();
-		int amount = uniqueAmount(13_000);
-		String json = reply(amount, merchant, "TAXI", "[]", "08:40:00");
-		model.reply(json);
-		submit("택시 영수증 first " + merchant + " " + amount + "원").andExpect(status().isCreated())
-			.andExpect(jsonPath("$.status").value("PAID"));
-
-		model.reply(json);
-		submit("택시 영수증 second " + merchant + " " + amount + "원 재제출").andExpect(status().isCreated())
-			.andExpect(jsonPath("$.status").value("PENDING_APPROVAL"))
-			.andExpect(jsonPath("$.reasons[*].code").value(hasItem("DUPLICATE_SUSPECTED")));
 	}
 
 }

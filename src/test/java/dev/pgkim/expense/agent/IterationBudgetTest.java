@@ -1,5 +1,7 @@
 package dev.pgkim.expense.agent;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -7,10 +9,12 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
 import dev.pgkim.expense.agent.NodePathRecorder.RecordingNodeListener;
+import dev.pgkim.expense.domain.CardTransaction;
 
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,11 +59,10 @@ class IterationBudgetTest {
 		recorder.clear();
 	}
 
-	private ResultActions submit(String user, String receiptText, String memo) throws Exception {
-		String memoJson = memo == null ? "null" : "\"" + memo + "\"";
+	private ResultActions submit(String user, CardTransaction card, String receiptText, String memo) throws Exception {
 		return mvc.perform(post("/api/claims").with(httpBasic(user, "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("{\"receiptText\":\"" + receiptText + "\",\"memo\":" + memoJson + "}"));
+			.content(TestCards.claimBody(card, receiptText, memo)));
 	}
 
 	private static String finalJson(int amount, String merchant, String category, String attendees, String note) {
@@ -74,7 +77,9 @@ class IterationBudgetTest {
 		}
 		String receipt = "영수증 iteration-budget-loop 14,000원";
 
-		submit("alice", receipt, null)
+		CardTransaction card = TestCards.issue(jdbc, "alice", new BigDecimal("14000"), "KRW",
+				LocalDateTime.of(2026, 12, 4, 8, 10), "루프가맹점");
+		submit("alice", card, receipt, null)
 			.andExpect(status().isBadGateway())
 			.andExpect(jsonPath("$.type").value("/problems/agent-iteration-limit"));
 

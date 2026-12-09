@@ -13,9 +13,11 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
+import dev.pgkim.expense.agent.ClaimRequest;
 import dev.pgkim.expense.domain.ClaimRepository;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,9 +45,9 @@ class FakeErpClientTest {
 	JdbcClient jdbc;
 
 	private UUID newClaim() {
-		UUID id = UUID.randomUUID();
-		claims.insert(id, "claim-" + id, "alice", "영수증", null, LocalDate.of(2026, 12, 5));
-		return id;
+		ClaimRequest request = TestCards.claimRequest(jdbc, "alice", "영수증");
+		claims.insert("claim-" + request.claimId(), request);
+		return request.claimId();
 	}
 
 	private PaymentCommand command(String key, UUID claimId) {

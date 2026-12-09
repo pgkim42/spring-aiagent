@@ -104,7 +104,7 @@ class ExtractionEvalLlmTest {
 	}
 
 	private EvalResult run(EvalSubmitter submitter, int repeat, EvalCase c) {
-		EvalSubmitter.Submission s = submitter.submit(c.receiptText(), c.memo());
+		EvalSubmitter.Submission s = submitter.submit(c.card(), c.receiptText(), c.memo());
 		ClaimView view = s.view();
 		ExtractedExpense actual = s.extracted();
 		EvalCase.Expected e = c.expected();

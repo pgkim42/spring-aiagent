@@ -5,9 +5,11 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
+import dev.pgkim.expense.domain.CardTransaction;
 
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -51,25 +53,26 @@ class ClaimApiTest {
 		model = models.reset();
 	}
 
-	private static String body(String receiptText) {
-		return """
-				{"receiptText":"%s"}""".formatted(receiptText);
+	/** 모델이 읽을 값을 스크립트하고, 같은 값의 alice 카드 승인 건을 돌려준다. */
+	private CardTransaction scripted(String extraction) {
+		model.reply(extraction);
+		return TestCards.matching(jdbc, "alice", extraction);
 	}
 
-	private MvcResult submit(String user, String receiptText) throws Exception {
+	private MvcResult submit(String user, CardTransaction card, String receiptText) throws Exception {
 		return mvc.perform(post("/api/claims").with(httpBasic(user, "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(body(receiptText))).andReturn();
+			.content(TestCards.claimBody(card, receiptText))).andReturn();
 	}
 
 	@Test
 	void taxiIsAutoApproved() throws Exception {
-		model.reply("""
+		CardTransaction card = scripted("""
 				{"amount":12100,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"카카오T 자동승인","category":"TAXI","attendees":[],"note":null}""");
 
 		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(body("택시 영수증 taxi-auto-approve 12,000원")))
+			.content(TestCards.claimBody(card, "택시 영수증 taxi-auto-approve 12,000원")))
 			.andExpect(status().isCreated())
 			.andExpect(header().string("Location", org.hamcrest.Matchers.startsWith("/api/claims/")))
 			.andExpect(jsonPath("$.status").value("PAID"))
@@ -79,12 +82,12 @@ class ClaimApiTest {
 
 	@Test
 	void expensiveMealNeedsApproval() throws Exception {
-		model.reply("""
+		CardTransaction card = scripted("""
 				{"amount":80100,"currency":"KRW","spentAt":"2026-12-04T12:30:00","merchant":"한식당 한도초과","category":"MEAL","attendees":["김철수"],"note":null}""");
 
 		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(body("식사 영수증 meal-over-limit 80,000원")))
+			.content(TestCards.claimBody(card, "식사 영수증 meal-over-limit 80,000원")))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PENDING_APPROVAL"))
 			.andExpect(jsonPath("$.verdict").value("NEEDS_APPROVAL"))
@@ -93,12 +96,12 @@ class ClaimApiTest {
 
 	@Test
 	void mealWithoutAttendeesNeedsInfo() throws Exception {
-		model.reply("""
+		CardTransaction card = scripted("""
 				{"amount":30100,"currency":"KRW","spentAt":"2026-12-04T12:30:00","merchant":"한식당 참석자누락","category":"MEAL","attendees":[],"note":null}""");
 
 		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(body("식사 영수증 meal-no-attendees 30,000원")))
+			.content(TestCards.claimBody(card, "식사 영수증 meal-no-attendees 30,000원")))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("NEEDS_INFO"))
 			.andExpect(jsonPath("$.verdict").value("NEEDS_INFO"))
@@ -112,7 +115,7 @@ class ClaimApiTest {
 
 		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(body(receipt)))
+			.content(TestCards.claimBody(TestCards.issue(jdbc, "alice"), receipt)))
 			.andExpect(status().isBadGateway())
 			.andExpect(jsonPath("$.type").value("/problems/model-failure"));
 
@@ -126,14 +129,15 @@ class ClaimApiTest {
 	@Test
 	void unauthenticatedIsUnauthorized() throws Exception {
 		mvc.perform(post("/api/claims").contentType(MediaType.APPLICATION_JSON)
-			.content(body("영수증 no-auth 12,000원"))).andExpect(status().isUnauthorized());
+			.content(TestCards.claimBody(TestCards.issue(jdbc, "alice"), "영수증 no-auth 12,000원")))
+			.andExpect(status().isUnauthorized());
 	}
 
 	@Test
 	void onlyClaimantAndTheirManagerCanRead() throws Exception {
-		model.reply("""
+		CardTransaction card = scripted("""
 				{"amount":12200,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"카카오T 조회권한","category":"TAXI","attendees":[],"note":null}""");
-		MvcResult created = submit("alice", "택시 영수증 visibility 12,000원");
+		MvcResult created = submit("alice", card, "택시 영수증 visibility 12,000원");
 		assertThat(created.getResponse().getStatus()).isEqualTo(201);
 		String location = created.getResponse().getHeader("Location");
 		assertThat(location).isNotNull();
@@ -146,9 +150,9 @@ class ClaimApiTest {
 
 	@Test
 	void listShowsOnlyMyOwnClaims() throws Exception {
-		model.reply("""
+		CardTransaction card = scripted("""
 				{"amount":12300,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"카카오T 목록조회","category":"TAXI","attendees":[],"note":null}""");
-		MvcResult created = submit("alice", "택시 영수증 my-list 12,300원");
+		MvcResult created = submit("alice", card, "택시 영수증 my-list 12,300원");
 		assertThat(created.getResponse().getStatus()).isEqualTo(201);
 		String id = created.getResponse().getHeader("Location").substring("/api/claims/".length());
 
@@ -171,15 +175,15 @@ class ClaimApiTest {
 	void blankReceiptTextIsBadRequest() throws Exception {
 		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(body("   "))).andExpect(status().isBadRequest());
+			.content(TestCards.claimBody(TestCards.issue(jdbc, "alice"), "   "))).andExpect(status().isBadRequest());
 	}
 
 	@Test
 	void promptCarriesReferenceDateAndReceiptText() throws Exception {
-		model.reply("""
+		CardTransaction card = scripted("""
 				{"amount":12300,"currency":"KRW","spentAt":"2026-12-04T08:10:00","merchant":"카카오T 프롬프트","category":"TAXI","attendees":[],"note":null}""");
 		String receipt = "택시 영수증 prompt-check 12,000원";
-		assertThat(submit("alice", receipt).getResponse().getStatus()).isEqualTo(201);
+		assertThat(submit("alice", card, receipt).getResponse().getStatus()).isEqualTo(201);
 
 		List<Prompt> prompts = model.getPrompts();
 		assertThat(prompts).isNotEmpty();

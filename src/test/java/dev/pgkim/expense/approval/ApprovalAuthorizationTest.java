@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -39,6 +40,9 @@ class ApprovalAuthorizationTest {
 	@Autowired
 	MockMvc mvc;
 
+	@Autowired
+	JdbcClient jdbc;
+
 	ScriptedChatModel model;
 
 	@BeforeEach
@@ -47,7 +51,7 @@ class ApprovalAuthorizationTest {
 	}
 
 	private UUID pending(String user) throws Exception {
-		return idOf(submitMeal(mvc, model, user).andExpect(status().isCreated())
+		return idOf(submitMeal(mvc, model, jdbc, user).andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PENDING_APPROVAL")));
 	}
 

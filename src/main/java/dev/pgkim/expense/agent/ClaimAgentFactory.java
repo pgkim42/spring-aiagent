@@ -14,14 +14,13 @@ import dev.pgkim.expense.agent.tools.ClaimHistoryTools;
 import dev.pgkim.expense.agent.tools.MerchantTools;
 import dev.pgkim.expense.agent.tools.PolicyTools;
 import dev.pgkim.expense.domain.Assessment;
+import dev.pgkim.expense.domain.CardTransaction;
 import dev.pgkim.expense.domain.ClaimRepository;
 import dev.pgkim.expense.domain.ClaimStatus;
-import dev.pgkim.expense.domain.DuplicateCheck;
 import dev.pgkim.expense.domain.ExpensePolicy;
 import dev.pgkim.expense.domain.ExtractedExpense;
 import dev.pgkim.expense.domain.PolicyRepository;
 import dev.pgkim.expense.domain.Verdict;
-import dev.pgkim.expense.policy.DuplicateDetector;
 import dev.pgkim.expense.policy.PolicyEvaluator;
 import dev.pgkim.expense.payment.FakeErpClient;
 import dev.pgkim.expense.payment.PaymentCommand;
@@ -64,8 +63,6 @@ public class ClaimAgentFactory {
 
 	private static final Key<Assessment> ASSESSMENT = Key.of("assessment", Assessment.class);
 
-	private static final Key<ExtractedExpense> EXTRACTED = Key.of("extracted", ExtractedExpense.class);
-
 	private static final Key<PolicyNotes> REVIEW_NOTES = Key.of("reviewNotes", PolicyNotes.class);
 
 	/** 오케스트레이터 그래프가 한 번의 실행에서 밟을 수 있는 최대 스텝 수. 초과하면 실행이 실패한다. */
@@ -95,8 +92,6 @@ public class ClaimAgentFactory {
 
 	private final PolicyEvaluator policyEvaluator;
 
-	private final DuplicateDetector duplicateDetector;
-
 	private final ObjectProvider<AgentListener<?>> listeners;
 
 	private final FakeErpClient erpClient;
@@ -109,7 +104,7 @@ public class ClaimAgentFactory {
 			@Value("classpath:prompts/policy-review-system.st") Resource policyReviewPrompt,
 			MerchantTools merchantTools, ClaimHistoryTools claimHistoryTools, PolicyTools policyTools,
 			ClaimRepository claimRepository,
-			PolicyRepository policyRepository, PolicyEvaluator policyEvaluator, DuplicateDetector duplicateDetector,
+			PolicyRepository policyRepository, PolicyEvaluator policyEvaluator,
 			ObjectProvider<AgentListener<?>> listeners, FakeErpClient erpClient,
 			PiiMaskingInterceptor piiMaskingInterceptor, AuditTrailFeature auditTrailFeature) {
 		this.piiMaskingInterceptor = piiMaskingInterceptor;
@@ -123,7 +118,6 @@ public class ClaimAgentFactory {
 		this.claimRepository = claimRepository;
 		this.policyRepository = policyRepository;
 		this.policyEvaluator = policyEvaluator;
-		this.duplicateDetector = duplicateDetector;
 		this.listeners = listeners;
 		this.erpClient = erpClient;
 	}
@@ -173,36 +167,16 @@ public class ClaimAgentFactory {
 		// DELEGATED(서브에이전트 노드의 기본값): 추출은 순차 단계라 부모 컨텍스트를 그대로 넘겨받는다.
 		Node<ClaimRequest, ExtractedExpense> extract = AgentNodes.subAgent("extract", extractor);
 
-		Node<ExtractedExpense, ExtractedExpense> keep = AgentNodes.builder("keep")
+		// LLM 의견(PolicyNotes)은 참고용일 뿐이다. 판정은 아래에서 결정적 코드만으로 내린다. 금액, 통화, 시각은 카드 승인 건에서
+		// 읽고, 영수증에서 읽은 값은 카테고리와 참석자, 그리고 카드와의 대사에만 쓴다.
+		Node<ExtractedExpense, Assessment> evaluate = AgentNodes.builder("evaluate")
 			.inputType(ExtractedExpense.class)
-			.outputType(ExtractedExpense.class)
-			.action((extracted, ctx) -> {
-				ctx.getRoot().getStorage().set(EXTRACTED, extracted);
-				return extracted;
-			})
-			.build();
-
-		// 결정적 중복 검사. 읽기 전용이고 모델을 쓰지 않으므로 항상 같은 결과를 낸다. 판정의 입력이라 판정 전에 돈다.
-		Node<ExtractedExpense, DuplicateCheck> duplicate = AgentNodes.builder("duplicate")
-			.inputType(ExtractedExpense.class)
-			.outputType(DuplicateCheck.class)
-			.action((extracted, ctx) -> {
-				ClaimRequest request = ctx.getRoot().getStorage().get(CLAIM_REQUEST);
-				Caller caller = ctx.requireAttribute(AgentAttributes.CALLER);
-				return this.duplicateDetector.check(caller.employeeId(), request.claimId(), extracted);
-			})
-			.build();
-
-		// LLM 의견(PolicyNotes)은 참고용일 뿐이다. 판정은 아래에서 결정적 코드만으로 내린다.
-		Node<DuplicateCheck, Assessment> evaluate = AgentNodes.builder("evaluate")
-			.inputType(DuplicateCheck.class)
 			.outputType(Assessment.class)
-			.action((dup, ctx) -> {
-				ExtractedExpense extracted = ctx.getRoot().getStorage().get(EXTRACTED);
+			.action((extracted, ctx) -> {
 				ClaimRequest request = ctx.getRoot().getStorage().get(CLAIM_REQUEST);
 				ExpensePolicy policyRow = (extracted.category() == null) ? null
 						: this.policyRepository.findByCategory(extracted.category()).orElse(null);
-				Assessment assessment = this.policyEvaluator.evaluate(extracted, policyRow, dup,
+				Assessment assessment = this.policyEvaluator.evaluate(request.card(), extracted, policyRow,
 						request.referenceDate());
 				// 재개 후 applyDecision이 판정 결과를 꺼내 쓸 수 있도록 실행 저장소에 남긴다.
 				ctx.getRoot().getStorage().set(ASSESSMENT, assessment);
@@ -280,9 +254,10 @@ public class ClaimAgentFactory {
 			.action((decision, ctx) -> {
 				ClaimRequest request = ctx.getRoot().getStorage().get(CLAIM_REQUEST);
 				Caller caller = ctx.requireAttribute(AgentAttributes.CALLER);
-				ExtractedExpense e = decision.assessment().extracted();
+				// 지급 금액은 영수증이나 모델이 아니라 카드 승인 금액이다.
+				CardTransaction card = request.card();
 				PaymentReceipt receipt = this.erpClient.requestPayment(new PaymentCommand(ctx.getRunId().runId(),
-						request.claimId(), caller.employeeId(), e.amount(), e.currency()));
+						request.claimId(), caller.employeeId(), card.amount(), card.currency()));
 				return new ClaimDecision(ClaimStatus.PAID, decision.assessment(), receipt.paymentId(),
 						decision.reviewNotes());
 			})
@@ -293,9 +268,7 @@ public class ClaimAgentFactory {
 			.outputType(ClaimDecision.class)
 			.build((g) -> g.edge(g.start, accept)
 				.edge(accept, extract)
-				.edge(extract, keep)
-				.edge(keep, duplicate)
-				.edge(duplicate, evaluate)
+				.edge(extract, evaluate)
 				// 간선은 추가한 순서대로 검사하므로 조건 간선을 기본 간선보다 먼저 둔다.
 				.conditionalEdge(evaluate, review, (a) -> a.verdict() == Verdict.NEEDS_APPROVAL)
 				.edge(evaluate, finish)
@@ -324,14 +297,15 @@ public class ClaimAgentFactory {
 	}
 
 	private static String question(Assessment assessment) {
-		ExtractedExpense e = assessment.extracted();
-		StringBuilder text = new StringBuilder("다음 경비 청구를 승인하시겠습니까? 금액 ").append(e.amount())
+		CardTransaction card = assessment.card();
+		StringBuilder text = new StringBuilder("다음 경비 청구를 승인하시겠습니까? 카드 승인 금액 ")
+			.append(card.amount().stripTrailingZeros().toPlainString())
 			.append(' ')
-			.append(e.currency())
+			.append(card.currency())
 			.append(", 가맹점 ")
-			.append(e.merchant())
-			.append(", 사용 시각 ")
-			.append(e.spentAt())
+			.append(card.merchant())
+			.append(", 승인 시각 ")
+			.append(card.approvedAt())
 			.append('.');
 		assessment.reasons().forEach((reason) -> text.append("\n- ").append(reason.message()));
 		return text.toString();
@@ -339,10 +313,11 @@ public class ClaimAgentFactory {
 
 	/** 정책 검토 에이전트에 넘길 입력. 추출 결과와 승인이 필요한 이유를 한국어 문장으로 풀어 쓴다. */
 	private static String policyReviewMessage(Assessment assessment) {
+		CardTransaction card = assessment.card();
 		ExtractedExpense e = assessment.extracted();
-		StringBuilder text = new StringBuilder("금액: %s %s\n사용 시각: %s\n가맹점: %s\n카테고리: %s\n참석자: %s".formatted(e.amount(),
-				e.currency(), e.spentAt(), e.merchant(), e.category(),
-				e.attendeesOrEmpty().isEmpty() ? "없음" : String.join(", ", e.attendeesOrEmpty())));
+		StringBuilder text = new StringBuilder("카드 승인 금액: %s %s\n승인 시각: %s\n가맹점: %s\n카테고리: %s\n참석자: %s".formatted(
+				card.amount().stripTrailingZeros().toPlainString(), card.currency(), card.approvedAt(), card.merchant(),
+				e.category(), e.attendeesOrEmpty().isEmpty() ? "없음" : String.join(", ", e.attendeesOrEmpty())));
 		text.append("\n승인이 필요한 이유:");
 		assessment.reasons().forEach((reason) -> text.append("\n- ").append(reason.message()));
 		return text.toString();

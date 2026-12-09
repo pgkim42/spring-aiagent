@@ -1,0 +1,78 @@
+### 카드사가 alice의 택시 승인 내역을 보냄 (cardco) - 201
+# 승인번호가 처음이면 저장한다. 판정과 지급은 영수증이 아니라 이 금액, 통화, 승인 시각을 쓴다.
+POST http://localhost:8080/api/card-feed/approvals
+Authorization: Basic cardco pass
+Content-Type: application/json
+
+{
+  "approvalNo": "DEMO-TAXI-0001",
+  "employeeId": "alice",
+  "amount": 12000,
+  "currency": "KRW",
+  "approvedAt": "2026-12-04T08:10:00",
+  "merchant": "(주)카카오모빌리티"
+}
+
+> {%
+	client.global.set("cardId", response.body.id);
+%}
+
+### 같은 승인을 다시 보냄 (cardco) - 200, 처음 저장한 건을 그대로 돌려준다
+POST http://localhost:8080/api/card-feed/approvals
+Authorization: Basic cardco pass
+Content-Type: application/json
+
+{
+  "approvalNo": "DEMO-TAXI-0001",
+  "employeeId": "alice",
+  "amount": 12000,
+  "currency": "KRW",
+  "approvedAt": "2026-12-04T08:10:00",
+  "merchant": "(주)카카오모빌리티"
+}
+
+### 같은 승인번호에 다른 금액 (cardco) - 409
+POST http://localhost:8080/api/card-feed/approvals
+Authorization: Basic cardco pass
+Content-Type: application/json
+
+{
+  "approvalNo": "DEMO-TAXI-0001",
+  "employeeId": "alice",
+  "amount": 99000,
+  "currency": "KRW",
+  "approvedAt": "2026-12-04T08:10:00",
+  "merchant": "(주)카카오모빌리티"
+}
+
+### 원화를 소수로 보냄 (cardco) - 400
+POST http://localhost:8080/api/card-feed/approvals
+Authorization: Basic cardco pass
+Content-Type: application/json
+
+{
+  "approvalNo": "DEMO-BAD-0001",
+  "employeeId": "alice",
+  "amount": 100.5,
+  "currency": "KRW",
+  "approvedAt": "2026-12-04T08:10:00",
+  "merchant": "잘못된 승인"
+}
+
+### 직원이 승인 내역을 넣으려 함 (alice) - 403
+POST http://localhost:8080/api/card-feed/approvals
+Authorization: Basic alice pass
+Content-Type: application/json
+
+{
+  "approvalNo": "DEMO-FAKE-0001",
+  "employeeId": "alice",
+  "amount": 29000,
+  "currency": "KRW",
+  "approvedAt": "2026-12-04T08:10:00",
+  "merchant": "가짜 택시"
+}
+
+### 아직 신청하지 않은 내 카드 승인 건 (alice) - 200
+GET http://localhost:8080/api/card-transactions
+Authorization: Basic alice pass

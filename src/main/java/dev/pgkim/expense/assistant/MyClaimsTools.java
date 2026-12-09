@@ -72,10 +72,16 @@ public class MyClaimsTools {
 		}
 		ClaimRow claim = row.get();
 		StringBuilder text = new StringBuilder("id: ").append(claim.id()).append("\n상태: ").append(claim.status());
+		if (claim.card() != null) {
+			text.append("\n카드 승인 금액: ").append(claim.card().amount().stripTrailingZeros().toPlainString())
+				.append(' ').append(claim.card().currency())
+				.append("\n카드 가맹점: ").append(claim.card().merchant())
+				.append("\n승인 시각: ").append(claim.card().approvedAt());
+		}
 		if (claim.extracted() != null) {
-			text.append("\n금액: ").append(claim.extracted().amount())
-				.append("\n가맹점: ").append(claim.extracted().merchant())
-				.append("\n사용 시각: ").append(claim.extracted().spentAt());
+			text.append("\n영수증 금액: ").append(claim.extracted().amount())
+				.append("\n영수증 가맹점: ").append(claim.extracted().merchant())
+				.append("\n영수증 사용 시각: ").append(claim.extracted().spentAt());
 		}
 		if (claim.verdict() != null) {
 			text.append("\n판정: ").append(claim.verdict());

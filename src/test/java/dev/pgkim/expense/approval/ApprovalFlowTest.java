@@ -69,7 +69,7 @@ class ApprovalFlowTest {
 
 	@Test
 	void managerApprovalResumesRunAndClearsCheckpoint() throws Exception {
-		var submitted = submitMeal(mvc, model, "alice")
+		var submitted = submitMeal(mvc, model, jdbc, "alice")
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PENDING_APPROVAL"))
 			.andExpect(jsonPath("$.approvalQuestion", not(emptyOrNullString())));
@@ -84,7 +84,7 @@ class ApprovalFlowTest {
 
 	@Test
 	void managerRejection() throws Exception {
-		UUID id = idOf(submitMeal(mvc, model, "alice").andExpect(status().isCreated()));
+		UUID id = idOf(submitMeal(mvc, model, jdbc, "alice").andExpect(status().isCreated()));
 
 		decide(mvc, "bob", id, false, "no").andExpect(status().isOk())
 			.andExpect(jsonPath("$.status").value("REJECTED"));
@@ -92,7 +92,7 @@ class ApprovalFlowTest {
 
 	@Test
 	void resumeSurvivesRestartWithoutRerunningExtraction() throws Exception {
-		UUID id = idOf(submitMeal(mvc, model, "alice").andExpect(status().isCreated()));
+		UUID id = idOf(submitMeal(mvc, model, jdbc, "alice").andExpect(status().isCreated()));
 		int before = model.getPrompts().size();
 
 		// 재시작 모사: 메모리 상태 없이 PostgreSQL 체크포인트만으로 새 에이전트를 만든다.
@@ -108,7 +108,7 @@ class ApprovalFlowTest {
 
 	@Test
 	void resumeDoesNotRerunTheParallelReview() throws Exception {
-		UUID id = idOf(submitMeal(mvc, model, "alice").andExpect(status().isCreated()));
+		UUID id = idOf(submitMeal(mvc, model, jdbc, "alice").andExpect(status().isCreated()));
 		int before = models.reviewer().prompts().size();
 		assertThat(before).isPositive();
 

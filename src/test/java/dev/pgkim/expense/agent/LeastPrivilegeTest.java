@@ -7,9 +7,11 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
+import dev.pgkim.expense.domain.CardTransaction;
 
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -19,6 +21,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -41,6 +44,9 @@ class LeastPrivilegeTest {
 	@Autowired
 	MockMvc mvc;
 
+	@Autowired
+	JdbcClient jdbc;
+
 	ScriptedChatModel model;
 
 	@BeforeEach
@@ -60,14 +66,15 @@ class LeastPrivilegeTest {
 	void eachAgentSeesOnlyItsOwnTools() throws Exception {
 		// 택시 한도(30,000원)를 넘겨 승인이 필요하게 만든다. 정책 검토 에이전트는 승인이 필요한 건에서만 돈다.
 		String merchant = "최소권한택시-" + UUID.randomUUID();
-		model.reply("""
+		String extraction = """
 				{"amount":34010,"currency":"KRW","spentAt":"2026-12-04T08:50:00","merchant":"%s","category":"TAXI","attendees":[],"note":null}"""
-			.formatted(merchant));
+			.formatted(merchant);
+		model.reply(extraction);
+		CardTransaction card = TestCards.matching(jdbc, "alice", extraction);
 
 		mvc.perform(post("/api/claims").with(httpBasic("alice", "pass"))
 			.contentType(MediaType.APPLICATION_JSON)
-			.content("""
-					{"receiptText":"택시 영수증 %s 34,010원"}""".formatted(merchant)))
+			.content(TestCards.claimBody(card, "택시 영수증 %s 34,010원".formatted(merchant))))
 			.andExpect(status().isCreated())
 			.andExpect(jsonPath("$.status").value("PENDING_APPROVAL"));
 

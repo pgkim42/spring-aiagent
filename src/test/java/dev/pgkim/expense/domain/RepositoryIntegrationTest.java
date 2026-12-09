@@ -6,17 +6,21 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
+import dev.pgkim.expense.TestCards;
 import dev.pgkim.expense.TestModelConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
+import dev.pgkim.expense.agent.ClaimRequest;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 @Import({ TestcontainersConfiguration.class, TestModelConfiguration.class })
@@ -35,6 +39,9 @@ class RepositoryIntegrationTest {
 
 	@Autowired
 	ClaimRepository claims;
+
+	@Autowired
+	CardTransactionRepository cards;
 
 	@Autowired
 	JdbcClient jdbc;
@@ -67,8 +74,9 @@ class RepositoryIntegrationTest {
 
 	@Test
 	void claimRoundTrip() {
-		UUID id = UUID.randomUUID();
-		this.claims.insert(id, "session-1", "alice", "스타벅스 12,000원", null, LocalDate.of(2026, 12, 5));
+		ClaimRequest request = TestCards.claimRequest(this.jdbc, "alice", "스타벅스 12,000원");
+		UUID id = request.claimId();
+		this.claims.insert("session-1", request);
 
 		ClaimRepository.ClaimRow inserted = this.claims.findById(id).orElseThrow();
 		assertThat(inserted.status()).isEqualTo(ClaimStatus.RECEIVED);
@@ -99,8 +107,9 @@ class RepositoryIntegrationTest {
 
 	@Test
 	void transitionIsAtomic() {
-		UUID id = UUID.randomUUID();
-		this.claims.insert(id, "session-2", "carol", "영수증", "메모", LocalDate.of(2026, 12, 5));
+		ClaimRequest request = TestCards.claimRequest(this.jdbc, "carol", "영수증");
+		UUID id = request.claimId();
+		this.claims.insert("session-2", request);
 
 		assertThat(this.claims.transition(id, ClaimStatus.RECEIVED, ClaimStatus.DECIDING)).isEqualTo(1);
 		assertThat(this.claims.transition(id, ClaimStatus.RECEIVED, ClaimStatus.DECIDING)).isEqualTo(0);
@@ -114,10 +123,12 @@ class RepositoryIntegrationTest {
 
 	@Test
 	void markFailedOnlyChangesReceivedClaims() {
-		UUID received = UUID.randomUUID();
-		this.claims.insert(received, "session-f1", "alice", "영수증", null, LocalDate.of(2026, 12, 5));
-		UUID paid = UUID.randomUUID();
-		this.claims.insert(paid, "session-f2", "alice", "영수증", null, LocalDate.of(2026, 12, 5));
+		ClaimRequest receivedRequest = TestCards.claimRequest(this.jdbc, "alice", "영수증");
+		UUID received = receivedRequest.claimId();
+		this.claims.insert("session-f1", receivedRequest);
+		ClaimRequest paidRequest = TestCards.claimRequest(this.jdbc, "alice", "영수증");
+		UUID paid = paidRequest.claimId();
+		this.claims.insert("session-f2", paidRequest);
 		this.claims.transition(paid, ClaimStatus.RECEIVED, ClaimStatus.PAID);
 
 		assertThat(this.claims.markFailed(received)).isEqualTo(1);
@@ -128,33 +139,40 @@ class RepositoryIntegrationTest {
 	}
 
 	@Test
-	void failedClaimWithPaymentStillCountsAsDuplicateCandidate() {
-		String merchant = "dupfailed" + UUID.randomUUID().toString().replace("-", "");
-		LocalDateTime spentAt = LocalDateTime.of(2026, 12, 4, 12, 30);
-		BigDecimal amount = new BigDecimal("777123");
-		UUID paidThenFailed = failedClaim(merchant, amount, spentAt);
-		this.jdbc.sql("""
-				insert into payment_request (idempotency_key, claim_id, employee_id, amount, currency)
-				values (:key, :claimId, 'alice', :amount, 'KRW')""")
-			.param("key", "key-" + paidThenFailed)
-			.param("claimId", paidThenFailed)
-			.param("amount", amount)
-			.update();
-		UUID failedWithoutPayment = failedClaim(merchant, amount, spentAt);
+	void claimRowCarriesItsCardTransaction() {
+		ClaimRequest request = TestCards.claimRequest(this.jdbc, "alice", "영수증");
+		this.claims.insert("session-card", request);
 
-		List<UUID> candidates = this.claims.findDuplicateCandidates("alice", UUID.randomUUID(), amount, merchant,
-				spentAt.minusHours(1), spentAt.plusHours(1));
+		CardTransaction card = this.claims.findById(request.claimId()).orElseThrow().card();
 
-		assertThat(candidates).containsExactly(paidThenFailed).doesNotContain(failedWithoutPayment);
+		assertThat(card).isNotNull();
+		assertThat(card.id()).isEqualTo(request.card().id());
+		assertThat(card.sameApprovalAs(request.card())).isTrue();
 	}
 
-	private UUID failedClaim(String merchant, BigDecimal amount, LocalDateTime spentAt) {
-		UUID id = UUID.randomUUID();
-		this.claims.insert(id, "session-" + id, "alice", "영수증", null, LocalDate.of(2026, 12, 5));
-		ExtractedExpense extracted = new ExtractedExpense(amount, "KRW", spentAt, merchant, ExpenseCategory.MEAL,
-				List.of("alice"), null);
-		this.claims.saveOutcome(id, ClaimStatus.FAILED, extracted, Verdict.NEEDS_APPROVAL, List.of(), null);
-		return id;
+	@Test
+	void cardTransactionTakesOnlyOneLiveClaim() {
+		ClaimRequest first = TestCards.claimRequest(this.jdbc, "alice", "첫 신청");
+		this.claims.insert("session-live-1", first);
+		ClaimRequest second = new ClaimRequest(UUID.randomUUID(), first.card(), "두 번째 신청", null,
+				first.referenceDate());
+
+		assertThatExceptionOfType(DuplicateKeyException.class)
+			.isThrownBy(() -> this.claims.insert("session-live-2", second));
+		assertThat(this.cards.findClaimable("alice")).extracting(CardTransaction::id).doesNotContain(first.card().id());
+	}
+
+	@Test
+	void cardTransactionIsClaimableAgainAfterNeedsInfo() {
+		ClaimRequest first = TestCards.claimRequest(this.jdbc, "alice", "참석자 빠진 신청");
+		this.claims.insert("session-info-1", first);
+		this.claims.transition(first.claimId(), ClaimStatus.RECEIVED, ClaimStatus.NEEDS_INFO);
+
+		assertThat(this.cards.findClaimable("alice")).extracting(CardTransaction::id).contains(first.card().id());
+		ClaimRequest again = new ClaimRequest(UUID.randomUUID(), first.card(), "참석자 넣은 신청", null,
+				first.referenceDate());
+		this.claims.insert("session-info-2", again);
+		assertThat(this.claims.findById(again.claimId())).isPresent();
 	}
 
 }
