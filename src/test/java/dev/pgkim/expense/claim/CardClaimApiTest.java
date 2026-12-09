@@ -15,6 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.agent.test.ScriptedChatModel;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -164,6 +165,37 @@ class CardClaimApiTest {
 			.andExpect(jsonPath("$.status").value("PAID"));
 
 		assertThat(claimsFor(card)).isEqualTo(2);
+	}
+
+	@Test
+	void recentClaimsToolHidesTheCurrentCardApprovalButKeepsOtherHistory() throws Exception {
+		String otherMerchant = "무관식당-" + UUID.randomUUID();
+		String otherReading = mealReading(31000, otherMerchant, "[\"이영희\"]");
+		model.reply(otherReading);
+		UUID otherId = idOf(submit("alice", TestCards.matching(jdbc, "alice", otherReading), "무관 점심 31,000원", null)
+			.andExpect(status().isCreated()));
+
+		String merchant = "비공개카드식당-" + UUID.randomUUID();
+		CardTransaction card = TestCards.matching(jdbc, "alice", mealReading(23456, merchant, "[]"));
+		model.reply(mealReading(23456, merchant, "[]"));
+		UUID needsInfoId = idOf(submit("alice", card, "점심 23,456원", null)
+			.andExpect(jsonPath("$.status").value("NEEDS_INFO")));
+
+		model = models.reset();
+		model.replyWithToolCall("findMyRecentClaims", "{\"days\":30}");
+		model.reply(mealReading(23456, merchant, "[\"김철수\"]"));
+		submit("alice", card, "점심 23,456원", "참석: 김철수").andExpect(status().isCreated());
+
+		assertThat(model.getPrompts()).hasSize(2);
+		String toolText = model.getPrompts().get(1).getInstructions().stream()
+			.filter(m -> m instanceof ToolResponseMessage)
+			.flatMap(m -> ((ToolResponseMessage) m).getResponses().stream())
+			.map(ToolResponseMessage.ToolResponse::responseData)
+			.reduce("", String::concat);
+		assertThat(toolText).contains(otherId.toString().substring(0, 8)).contains(otherMerchant).contains("31000");
+		assertThat(toolText).doesNotContain(merchant)
+			.doesNotContain("23456")
+			.doesNotContain(needsInfoId.toString().substring(0, 8));
 	}
 
 	@Test

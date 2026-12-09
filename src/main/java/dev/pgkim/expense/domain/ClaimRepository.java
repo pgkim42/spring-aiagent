@@ -207,17 +207,29 @@ public class ClaimRepository {
 				""").param(managerId).query(this::mapRow).list();
 	}
 
-	/** 최근 신청 이력 한 건의 요약. 카드 승인 값을 보여 주고, 카드 승인 건이 없는 V7 이전 신청은 영수증에서 읽은 값을 보여 준다. */
+	/** 최근 신청 요약. 카드 승인 값이 없는 V7 이전 신청은 영수증에서 읽은 값을 보여 준다. */
 	public List<RecentClaim> findRecent(String employeeId, LocalDate since) {
+		return queryRecent("", employeeId, since);
+	}
+
+	/** 추출 모델에는 현재 신청과 같은 카드 승인 건에 묶인 이전 신청을 보여 주지 않는다. */
+	public List<RecentClaim> findRecentForExtraction(String employeeId, LocalDate since, UUID currentClaimId) {
+		return queryRecent("""
+				  and c.id <> ?
+				  and not exists (select 1 from expense_claim cur
+				                  where cur.id = ? and cur.card_transaction_id = c.card_transaction_id)
+				""", employeeId, since, currentClaimId, currentClaimId);
+	}
+
+	private List<RecentClaim> queryRecent(String filter, Object... params) {
 		return this.jdbc.sql("""
 				select c.id, c.status, coalesce(t.amount, (c.extracted->>'amount')::numeric) as amount,
 				       coalesce(t.merchant_name, c.extracted->>'merchant') as merchant,
 				       coalesce(t.approved_at, (c.extracted->>'spentAt')::timestamp) as spent_at
 				from expense_claim c left join card_transaction t on t.id = c.card_transaction_id
 				where c.employee_id = ? and c.reference_date >= ?
-				order by c.created_at desc
-				""")
-			.params(employeeId, since)
+				""" + filter + "order by c.created_at desc")
+			.params(params)
 			.query((rs, rowNum) -> new RecentClaim(rs.getObject("id", UUID.class),
 					ClaimStatus.valueOf(rs.getString("status")), rs.getBigDecimal("amount"), rs.getString("merchant"),
 					rs.getObject("spent_at", LocalDateTime.class)))

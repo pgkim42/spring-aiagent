@@ -2,6 +2,7 @@ package dev.pgkim.expense.card;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Currency;
 import java.util.UUID;
 
@@ -62,14 +63,17 @@ public class CardFeedService {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
 					"%s 금액은 소수 %d자리까지입니다: %s".formatted(input.currency(), digits, input.amount().toPlainString()));
 		}
-		if (input.approvedAt().isAfter(LocalDateTime.now(this.clock))) {
-			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "승인 시각이 미래입니다: " + input.approvedAt());
+		LocalDateTime approvedAt = input.approvedAt();
+		if (approvedAt.isAfter(LocalDateTime.now(this.clock))) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "승인 시각이 미래입니다: " + approvedAt);
 		}
 		if (this.employees.findById(input.employeeId()).isEmpty()) {
 			throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "등록되지 않은 사원입니다: " + input.employeeId());
 		}
+		// PostgreSQL timestamp와 같은 정밀도로 맞춰야 저장 전후에 같은 승인 시각으로 비교된다.
+		LocalDateTime storedApprovalTime = approvedAt.plusNanos(500).truncatedTo(ChronoUnit.MICROS);
 		return new CardTransaction(UUID.randomUUID(), input.approvalNo(), input.employeeId(), input.amount(),
-				input.currency(), input.approvedAt(), input.merchant());
+				input.currency(), storedApprovalTime, input.merchant());
 	}
 
 }

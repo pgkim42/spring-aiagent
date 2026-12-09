@@ -3,6 +3,7 @@ package dev.pgkim.expense.agent.tools;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 import dev.pgkim.expense.agent.AgentAttributes;
@@ -34,10 +35,14 @@ public class ClaimHistoryTools {
 	@Tool(description = "요청자 본인의 최근 경비 신청 내역을 조회한다. 중복 신청 여부를 판단할 때 쓴다.")
 	public String findMyRecentClaims(@ToolParam(description = "오늘부터 거슬러 올라갈 일수(1~90)") int days,
 			ToolContext toolContext) {
-		Caller caller = ExecutionContext.from(toolContext.getContext()).requireAttribute(AgentAttributes.CALLER);
+		ExecutionContext context = ExecutionContext.from(toolContext.getContext());
+		Caller caller = context.requireAttribute(AgentAttributes.CALLER);
+		// 실행 ID는 저장된 청구 ID다. 처리 중인 청구와 그 카드 승인 건은 목록에서 뺀다.
+		UUID currentClaimId = UUID.fromString(context.getRoot().getRunId().runId());
 		int window = Math.clamp(days, 1, MAX_DAYS);
 		LocalDate since = LocalDate.now(this.clock).minusDays(window);
-		List<RecentClaim> claims = this.claimRepository.findRecent(caller.employeeId(), since);
+		List<RecentClaim> claims = this.claimRepository.findRecentForExtraction(caller.employeeId(), since,
+				currentClaimId);
 		if (claims.isEmpty()) {
 			return "최근 신청 없음";
 		}

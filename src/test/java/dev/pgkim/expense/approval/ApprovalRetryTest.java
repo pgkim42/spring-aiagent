@@ -39,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -212,6 +213,30 @@ class ApprovalRetryTest {
 
 		retry("bob", id).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"));
 		assertThat(paymentRows(id)).isEqualTo(1);
+	}
+
+	@Test
+	void paidRunWithLeftoverUnreadableCheckpointIsSettledWithoutReplay() throws Exception {
+		UUID id = idOf(submitMeal(mvc, model, jdbc, "alice"));
+		claims.markDeciding(id, "bob", true, "ok");
+		RunIdentification runId = new RunIdentification("claim-" + id, id.toString());
+		assertThat(agent.resumeResult(runId, new ManagerDecision(true, "ok", "bob")).output().status())
+			.isEqualTo(ClaimStatus.PAID);
+		// V7이 보존한 기지급 레코드처럼 카드 승인 연결을 지우고, 현재 그래프가 읽을 수 없는 체크포인트를 남긴다.
+		jdbc.sql("update expense_claim set card_transaction_id = null where id = ?").param(id).update();
+		jdbc.sql("insert into agent_checkpoint (session_id, run_id, snapshot) values (?, ?, '{\"legacy\":true}'::jsonb)")
+			.params(runId.sessionId(), runId.runId())
+			.update();
+		makeStale(id);
+
+		retry("bob", id).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PAID"));
+		assertThat(statusOf(id)).isEqualTo("PAID");
+		assertThat(checkpointRows(id)).isZero();
+		assertThat(paymentRows(id)).isEqualTo(1);
+
+		retry("bob", id).andExpect(status().isConflict());
+		assertThat(paymentRows(id)).isEqualTo(1);
+		verify(this.erp).requestPayment(any(PaymentCommand.class));
 	}
 
 	@Test

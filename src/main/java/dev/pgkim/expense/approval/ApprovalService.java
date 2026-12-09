@@ -90,6 +90,12 @@ public class ApprovalService {
 		ClaimRow row = this.claims.findById(id).orElseThrow();
 		ManagerDecision decision = new ManagerDecision(row.decisionApproved(), row.decisionComment(), managerId);
 		RunIdentification runId = new RunIdentification(row.sessionId(), id.toString());
+		// ERP 지급 기록이 있으면 실행은 이미 지급까지 끝났다. 남은 체크포인트(V7 이전 구조라 지금 코드로 읽을 수
+		// 없을 수도 있다)는 읽지 않고 지워서, 재개로 지급 노드를 다시 돌리지 않고 상태만 PAID로 맞춘다.
+		if (this.erpClient.findPayment(runId.runId()).isPresent()) {
+			this.checkpointStore.delete(runId);
+			return finishRetry(id, ClaimStatus.PAID);
+		}
 		if (this.checkpointStore.getLatestSnapshot(runId) == null) {
 			return settleFinishedRun(id, runId, decision);
 		}
@@ -156,6 +162,10 @@ public class ApprovalService {
 			this.metrics.recordOutcome(ClaimStatus.FAILED);
 			throw new ResponseStatusException(HttpStatus.CONFLICT, "이어 갈 실행 기록이 없어 다시 시도할 수 없습니다");
 		}
+		return finishRetry(id, outcome);
+	}
+
+	private ClaimView finishRetry(UUID id, ClaimStatus outcome) {
 		this.claims.transition(id, ClaimStatus.DECIDING, outcome);
 		this.metrics.recordOutcome(outcome);
 		return ClaimView.from(this.claims.findById(id).orElseThrow());

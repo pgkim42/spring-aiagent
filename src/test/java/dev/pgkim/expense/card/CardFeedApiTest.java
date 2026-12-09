@@ -100,6 +100,24 @@ class CardFeedApiTest {
 		assertThat(rows(approvalNo)).isEqualTo(1);
 	}
 
+	@ParameterizedTest
+	@CsvSource({ "2026-12-04T08:15:00.123456789, 2026-12-04T08:15:00.123457",
+			"2026-12-04T08:15:00.999999999, 2026-12-04T08:15:01" })
+	void resendingAnApprovalWithNanosecondsReturnsTheStoredOne(String approvedAt, String storedTime) throws Exception {
+		String approvalNo = newApprovalNo();
+		String body = approval(approvalNo, "alice", "18200", "KRW", approvedAt);
+		var created = JSON.readTree(send("cardco", body).andExpect(status().isCreated())
+			.andReturn()
+			.getResponse()
+			.getContentAsString());
+
+		send("cardco", body).andExpect(status().isOk())
+			.andExpect(jsonPath("$.id").value(created.get("id").asString()))
+			.andExpect(jsonPath("$.approvedAt").value(storedTime));
+		assertThat(created.get("approvedAt").asString()).isEqualTo(storedTime);
+		assertThat(rows(approvalNo)).isEqualTo(1);
+	}
+
 	@Test
 	void sameApprovalNoWithDifferentContentIsConflict() throws Exception {
 		String approvalNo = newApprovalNo();
