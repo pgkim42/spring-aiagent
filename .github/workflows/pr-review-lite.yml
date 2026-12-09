@@ -1,0 +1,30 @@
+name: PR Review Lite
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    name: pr-review-lite
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: pr-review-lite-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    steps:
+      # This job can write reviews. Never check out the PR head or consume its artifacts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/pr-review-lite
+      - name: Publish risk and CI summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -EsB .github/pr-review-lite/publish_ci.py "$GITHUB_REPOSITORY" "$GITHUB_EVENT_PATH"
