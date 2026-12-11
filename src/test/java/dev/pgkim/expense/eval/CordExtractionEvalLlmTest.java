@@ -63,6 +63,9 @@ class CordExtractionEvalLlmTest {
 
 	private static final String CORD_CURRENCY = "IDR";
 
+	/** 영수증에 루피아가 적혀 있다는 표시. 대부분의 CORD 영수증에는 숫자만 있다. */
+	private static final Pattern CURRENCY_MARKER = Pattern.compile("\\bRp\\.?|\\bIDR\\b", Pattern.CASE_INSENSITIVE);
+
 	@Autowired
 	ClaimService claimService;
 
@@ -124,7 +127,8 @@ class CordExtractionEvalLlmTest {
 		String currency = (actual != null) ? actual.currency() : null;
 		boolean ran = s.view() != null;
 		return new CordResult(repeat, c.id(), c.tags(), s.status(), s.failure(), c.rawTotal(), c.expectedAmount(),
-				amount, currency, ran ? classify(c, amount) : AmountOutcome.RUN_FAILED,
+				CURRENCY_MARKER.matcher(c.receiptText()).find(), amount, currency,
+				ran ? classify(c, amount) : AmountOutcome.RUN_FAILED,
 				ran ? classifyCurrency(currency) : null, s.latencyMs(), s.extractPromptTokens(),
 				s.extractCompletionTokens(), s.reviewTokens());
 	}
@@ -186,6 +190,10 @@ class CordExtractionEvalLlmTest {
 			row(sb, "통화 " + kind.label + " 비율",
 					perRepeat(results, (rs) -> ratio(rs, (r) -> r.currencyKind() == kind)), true);
 		}
+		// 통화 표시가 없는 영수증은 null이 맞는 답이다. 표시가 있는데 IDR로 읽지 못하면 규칙이 지나치게 조심스러워진 것이다.
+		List<CordResult> marked = results.stream().filter(CordResult::currencyMarked).toList();
+		row(sb, "통화 표시(Rp, IDR)가 있는 영수증의 IDR 비율 (%d건)".formatted(marked.size() / repeat),
+				perRepeat(marked, (rs) -> ratio(rs, (r) -> r.currencyKind() == CurrencyOutcome.CORRECT)), true);
 		row(sb, "케이스당 지연(ms)", perRepeat(results, (rs) -> avg(rs, CordResult::latencyMs)), false);
 		row(sb, "케이스당 추출 prompt 토큰", perRepeat(results, (rs) -> avg(rs, CordResult::extractPromptTokens)), false);
 		row(sb, "케이스당 추출 completion 토큰", perRepeat(results, (rs) -> avg(rs, CordResult::extractCompletionTokens)),
@@ -272,7 +280,7 @@ class CordExtractionEvalLlmTest {
 
 	/** 케이스 한 건을 한 번 실행한 결과. results.json에 그대로 쓴다. */
 	record CordResult(int repeat, String id, List<String> tags, String status, @Nullable String failure,
-			String rawTotal, BigDecimal expectedAmount, @Nullable BigDecimal actualAmount,
+			String rawTotal, BigDecimal expectedAmount, boolean currencyMarked, @Nullable BigDecimal actualAmount,
 			@Nullable String actualCurrency, AmountOutcome kind, @Nullable CurrencyOutcome currencyKind, long latencyMs,
 			long extractPromptTokens, long extractCompletionTokens, long reviewTokens) {
 

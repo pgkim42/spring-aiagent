@@ -20,8 +20,11 @@ import tools.jackson.databind.json.JsonMapper;
 record CordCase(String id, Source source, String receiptText, String rawTotal, BigDecimal expectedAmount,
 		List<String> tags) {
 
-	/** 평가와 개선에 쓰는 test 분할과, 개선하는 동안 보지 않는 보류셋 validation 분할. */
-	static final List<String> SPLITS = List.of("test", "validation");
+	/**
+	 * 평가와 개선에 쓰는 test 분할과, 개선하는 동안 보지 않는 보류셋 validation 분할. validation은 구분자 규칙을 넣을 때 한 번
+	 * 보았으므로, 통화 규칙부터는 train 분할의 앞 100행(합계 라벨이 있는 98건)을 새 보류셋으로 쓴다.
+	 */
+	static final List<String> SPLITS = List.of("test", "validation", "train");
 
 	static List<CordCase> load(JsonMapper mapper, String split) throws IOException {
 		String resource = "/eval/cord-%s-receipts.jsonl".formatted(split);
