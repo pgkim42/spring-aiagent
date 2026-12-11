@@ -1,6 +1,7 @@
 package dev.pgkim.expense.observability;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.jspecify.annotations.Nullable;
@@ -29,8 +30,24 @@ public class AuditTrailFeature implements Feature {
 
 	private final JdbcClient jdbc;
 
-	public AuditTrailFeature(JdbcClient jdbc) {
+	private final ClaimMetrics metrics;
+
+	public AuditTrailFeature(JdbcClient jdbc, ClaimMetrics metrics) {
 		this.jdbc = jdbc;
+		this.metrics = metrics;
+	}
+
+	/** 실행 하나가 지금까지 단계별로 쓴 토큰. 재시도·재개로 같은 실행 ID가 여러 번 돌았으면 모두 더한다. */
+	public List<StageTokens> tokensByStage(String runId) {
+		return this.jdbc.sql("""
+				SELECT split_part(path, '/', 1) AS stage, coalesce(sum(prompt_tokens), 0) AS prompt,
+				       coalesce(sum(completion_tokens), 0) AS completion
+				FROM agent_audit_event
+				WHERE run_id = :runId AND event_type = 'MODEL_CALLED'
+				GROUP BY 1 ORDER BY 1""")
+			.param("runId", runId)
+			.query((rs, i) -> new StageTokens(rs.getString("stage"), rs.getLong("prompt"), rs.getLong("completion")))
+			.list();
 	}
 
 	@Override
@@ -91,6 +108,9 @@ public class AuditTrailFeature implements Feature {
 			.param("promptTokens", usage == null ? null : usage.getPromptTokens(), java.sql.Types.INTEGER)
 			.param("completionTokens", usage == null ? null : usage.getCompletionTokens(), java.sql.Types.INTEGER)
 			.update();
+		if (usage != null) {
+			this.metrics.recordModelCall(StageTokens.stageOf(ctx.getPath()), usage);
+		}
 		return response;
 	}
 

@@ -25,14 +25,14 @@ public class ClaimRepository {
 
 	/**
 	 * 청구 한 건의 저장 상태. {@code card}는 V7 이전 신청이면 null이다. {@code decisionApproved}는 관리자의 승인(true)/반려(false)이며
-	 * 결정 전이거나 V6 이전 결정이면 null이다.
+	 * 결정 전이거나 V6 이전 결정이면 null이다. {@code extractPromptVersion}은 추출 전이거나 V8 이전 추출이면 null이다.
 	 */
 	public record ClaimRow(UUID id, String sessionId, String employeeId, ClaimStatus status,
 			@Nullable CardTransaction card, String receiptText, @Nullable String memo, LocalDate referenceDate,
 			@Nullable ExtractedExpense extracted,
 			@Nullable Verdict verdict, List<Reason> reasons, @Nullable String approvalQuestion,
 			@Nullable String decidedBy, @Nullable String decisionComment, @Nullable Boolean decisionApproved,
-			@Nullable PolicyNotes reviewNotes) {
+			@Nullable PolicyNotes reviewNotes, @Nullable String extractPromptVersion) {
 	}
 
 	/**
@@ -54,7 +54,7 @@ public class ClaimRepository {
 			select c.id, c.session_id, c.employee_id, c.status, c.receipt_text, c.memo, c.reference_date,
 			       c.extracted::text as extracted, c.verdict, c.reasons::text as reasons,
 			       c.approval_question, c.decided_by, c.decision_comment, c.decision_approved,
-			       c.review_notes::text as review_notes,
+			       c.review_notes::text as review_notes, c.extract_prompt_version,
 			       t.id as card_id, t.approval_no as card_approval_no, t.amount as card_amount,
 			       t.currency as card_currency, t.approved_at as card_approved_at, t.merchant_name as card_merchant
 			from expense_claim c left join card_transaction t on t.id = c.card_transaction_id
@@ -114,6 +114,12 @@ public class ClaimRepository {
 	public void saveReviewNotes(UUID id, @Nullable PolicyNotes notes) {
 		this.jdbc.sql("update expense_claim set review_notes = ?::jsonb, updated_at = now() where id = ?")
 			.params((notes != null) ? this.jsonMapper.writeValueAsString(notes) : null, id)
+			.update();
+	}
+
+	public void saveExtractPromptVersion(UUID id, String version) {
+		this.jdbc.sql("update expense_claim set extract_prompt_version = ?, updated_at = now() where id = ?")
+			.params(version, id)
 			.update();
 	}
 
@@ -254,7 +260,8 @@ public class ClaimRepository {
 				(reasonsJson != null) ? this.jsonMapper.readValue(reasonsJson, REASONS) : List.of(),
 				rs.getString("approval_question"), rs.getString("decided_by"), rs.getString("decision_comment"),
 				rs.getObject("decision_approved", Boolean.class),
-				(notesJson != null) ? this.jsonMapper.readValue(notesJson, PolicyNotes.class) : null);
+				(notesJson != null) ? this.jsonMapper.readValue(notesJson, PolicyNotes.class) : null,
+				rs.getString("extract_prompt_version"));
 	}
 
 }

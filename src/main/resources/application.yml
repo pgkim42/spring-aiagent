@@ -6,6 +6,12 @@ spring:
       # CLIProxyAPI(로컬 OpenAI 호환 프록시). 키는 환경 변수로만 받는다.
       base-url: http://localhost:8317/v1
       api-key: ${CLIPROXY_API_KEY:}
+      # 시도 한 번의 전체 제한 시간(스트리밍 본문을 다 받을 때까지). 평가 253건에서 신청 한 건 전체가 최대 13.5초였다.
+      # 기본값 60초면 재시도까지 합쳐 호출 하나가 4분 넘게 멈출 수 있어서, 두 배 넘는 여유를 두고 30초로 줄였다.
+      timeout: 30s
+      # 재시도는 OpenAI Java SDK가 한다. 408, 409, 429, 5xx와 연결 오류를 지수 백오프(0.5초부터 최대 8초, 지터)로
+      # 다시 보내고 Retry-After를 따른다. 시도마다 okhttp.requests 지표가 status 태그와 함께 남는다.
+      max-retries: 3
       chat:
         # responses | chat-completions. 1단계 스파이크 결과로 확정한다.
         api: responses
@@ -23,6 +29,11 @@ spring:
 
 app:
   time-zone: Asia/Seoul
+  llm:
+    # 청구 한 건(재시도 포함)의 토큰 예산. 넘으면 expense.claims.token.budget.exceeded가 오르고 경고 로그가 남는다.
+    # 평가 273건에서 한 건 최대가 약 6,000토큰(정책 검토 포함)이었다. 그 2.5배라 실패한 실행을 한 번 다시 돌려도 넘지 않고,
+    # 도구 호출 루프가 도는 건은 잡힌다.
+    claim-token-budget: 15000
 
 management:
   endpoints:

@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import dev.pgkim.expense.agent.ApprovalRequest;
+import dev.pgkim.expense.agent.ClaimAgentFactory;
 import dev.pgkim.expense.agent.ClaimDecision;
 import dev.pgkim.expense.agent.ClaimRequest;
 import dev.pgkim.expense.domain.Assessment;
@@ -21,6 +22,7 @@ import dev.pgkim.expense.domain.CardTransactionRepository;
 import dev.pgkim.expense.domain.ClaimRepository;
 import dev.pgkim.expense.domain.ClaimStatus;
 import dev.pgkim.expense.domain.EmployeeRepository;
+import dev.pgkim.expense.observability.AuditTrailFeature;
 import dev.pgkim.expense.observability.ClaimMetrics;
 import dev.pgkim.expense.observability.PiiMasker;
 import dev.pgkim.expense.payment.FakeErpClient;
@@ -75,10 +77,17 @@ public class ClaimService {
 
 	private final CardTransactionRepository cards;
 
+	private final AuditTrailFeature auditTrail;
+
+	private final ClaimAgentFactory agentFactory;
+
 	public ClaimService(Agent<ClaimRequest, ClaimDecision> claimAgent, ClaimRepository claims,
 			EmployeeRepository employees, Clock clock, ClaimMetrics metrics, JsonMapper jsonMapper,
-			FakeErpClient erpClient, CheckpointStore checkpointStore, CardTransactionRepository cards) {
+			FakeErpClient erpClient, CheckpointStore checkpointStore, CardTransactionRepository cards,
+			AuditTrailFeature auditTrail, ClaimAgentFactory agentFactory) {
 		this.cards = cards;
+		this.auditTrail = auditTrail;
+		this.agentFactory = agentFactory;
 		this.claimAgent = claimAgent;
 		this.claims = claims;
 		this.employees = employees;
@@ -300,7 +309,17 @@ public class ClaimService {
 				assessment.reasons(), null);
 		this.claims.saveReviewNotes(id, decision.reviewNotes());
 		this.metrics.recordOutcome(decision.status());
+		recordModelWork(id);
 		return ClaimView.from(this.claims.findById(id).orElseThrow());
+	}
+
+	/**
+	 * 추출 결과를 만든 프롬프트 버전과 청구의 누적 토큰을 남긴다. 모델 작업은 여기(complete, pending)에서 끝나고, 재시도는
+	 * 실패하거나 멈춘 청구에만 허락되므로 청구마다 한 번만 불린다. 관리자 결정 뒤 재개는 모델을 부르지 않는다.
+	 */
+	private void recordModelWork(UUID id) {
+		this.claims.saveExtractPromptVersion(id, this.agentFactory.extractPromptVersion());
+		this.metrics.recordClaimTokens(id, this.auditTrail.tokensByStage(id.toString()));
 	}
 
 	private ClaimView pending(UUID id, ApprovalRequest request) {
@@ -309,6 +328,7 @@ public class ClaimService {
 				assessment.reasons(), request.question());
 		this.claims.saveReviewNotes(id, request.reviewNotes());
 		this.metrics.recordOutcome(ClaimStatus.PENDING_APPROVAL);
+		recordModelWork(id);
 		return ClaimView.from(this.claims.findById(id).orElseThrow());
 	}
 

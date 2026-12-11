@@ -3,7 +3,10 @@ package dev.pgkim.expense.agent;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
@@ -41,6 +44,7 @@ import org.springframework.ai.agent.graph.builtins.AgentNodes;
 import org.springframework.ai.agent.graph.builtins.ToolCallLoop;
 import org.springframework.ai.agent.serialization.SerializableStorage.Key;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.graph.Graph;
 import org.springframework.ai.graph.Node;
 import org.springframework.beans.factory.ObjectProvider;
@@ -76,7 +80,9 @@ public class ClaimAgentFactory {
 
 	private final ChatModel chatModel;
 
-	private final Resource extractPrompt;
+	private final String extractInstructions;
+
+	private final String extractPromptVersion;
 
 	private final Resource policyReviewPrompt;
 
@@ -100,17 +106,23 @@ public class ClaimAgentFactory {
 
 	private final AuditTrailFeature auditTrailFeature;
 
+	private final StructuredOutputRetryInterceptor structuredOutputRetry;
+
 	public ClaimAgentFactory(ChatModel chatModel, @Value("classpath:prompts/extract-system.st") Resource extractPrompt,
 			@Value("classpath:prompts/policy-review-system.st") Resource policyReviewPrompt,
 			MerchantTools merchantTools, ClaimHistoryTools claimHistoryTools, PolicyTools policyTools,
 			ClaimRepository claimRepository,
 			PolicyRepository policyRepository, PolicyEvaluator policyEvaluator,
 			ObjectProvider<AgentListener<?>> listeners, FakeErpClient erpClient,
-			PiiMaskingInterceptor piiMaskingInterceptor, AuditTrailFeature auditTrailFeature) {
+			PiiMaskingInterceptor piiMaskingInterceptor, AuditTrailFeature auditTrailFeature,
+			StructuredOutputRetryInterceptor structuredOutputRetry) {
 		this.piiMaskingInterceptor = piiMaskingInterceptor;
+		this.structuredOutputRetry = structuredOutputRetry;
 		this.auditTrailFeature = auditTrailFeature;
 		this.chatModel = chatModel;
-		this.extractPrompt = extractPrompt;
+		this.extractInstructions = read(extractPrompt);
+		this.extractPromptVersion = versionOf(this.extractInstructions,
+				new BeanOutputConverter<>(ExtractedExpense.class).getFormat());
 		this.policyReviewPrompt = policyReviewPrompt;
 		this.merchantTools = merchantTools;
 		this.policyTools = policyTools;
@@ -138,7 +150,7 @@ public class ClaimAgentFactory {
 				.inputType(ClaimRequest.class, ClaimMessages::userMessage)
 				.outputType(ExtractedExpense.class)
 				.build(), this.chatModel)
-			.instructions(read(this.extractPrompt))
+			.instructions(this.extractInstructions)
 			// 최소 권한: 추출 에이전트는 가맹점 조회와 본인 이력 조회 툴만 가진다.
 			.tools(this.merchantTools, this.claimHistoryTools)
 			.build();
@@ -292,6 +304,8 @@ public class ClaimAgentFactory {
 		builder.enable(new CheckpointFeature(store));
 		builder.interceptor(this.piiMaskingInterceptor);
 		builder.enable(this.auditTrailFeature);
+		// 나중에 등록한 인터셉터가 바깥이다. 감사 기록 바깥에 두어 깨진 응답과 다시 받은 응답이 둘 다 감사·토큰에 남게 한다.
+		builder.interceptor(this.structuredOutputRetry);
 		this.listeners.orderedStream().forEach(builder::listener);
 		return builder.build();
 	}
@@ -321,6 +335,25 @@ public class ClaimAgentFactory {
 		text.append("\n승인이 필요한 이유:");
 		assessment.reasons().forEach((reason) -> text.append("\n- ").append(reason.message()));
 		return text.toString();
+	}
+
+	/**
+	 * 추출 프롬프트 버전. 추출 지시문과 출력 형식(JSON 스키마)이 모델이 받는 지시의 전부이므로 둘의 SHA-256 앞 12자리로 정한다.
+	 * 손으로 올리는 번호와 달리 프롬프트나 {@link ExtractedExpense}를 바꾸면 저절로 바뀐다. 모델 이름은 따로 기록한다.
+	 */
+	public String extractPromptVersion() {
+		return this.extractPromptVersion;
+	}
+
+	private static String versionOf(String instructions, String format) {
+		try {
+			byte[] digest = MessageDigest.getInstance("SHA-256")
+				.digest((instructions + "\n\n" + format).getBytes(StandardCharsets.UTF_8));
+			return HexFormat.of().formatHex(digest).substring(0, 12);
+		}
+		catch (NoSuchAlgorithmException ex) {
+			throw new IllegalStateException(ex);
+		}
 	}
 
 	private static String read(Resource resource) {

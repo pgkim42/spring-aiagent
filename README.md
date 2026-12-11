@@ -55,6 +55,8 @@ flowchart LR
 
 `ClaimAgentFactory`가 그래프를 조립합니다. 추출 모델에는 카드 승인 값을 넘기지 않습니다. 모델이 카드 값을 베끼면 대사가 의미 없어지기 때문입니다. `PolicyEvaluator`는 한도, 외화, 주말, 심야, 제출 기한을 카드 승인 값으로 보고, 영수증에서 읽은 금액이 카드와 다르거나 읽히지 않거나, 통화가 다르거나, 날짜가 하루 넘게 차이 나면 `RECEIPT_MISMATCH` 사유로 팀장 승인을 받게 합니다. 가맹점명은 카드사 등록명과 영수증 표기가 달라 비교하지 않습니다. 카드 승인 한 건에는 살아 있는 신청이 하나만 붙을 수 있습니다(정보 보완이나 취소로 끝난 신청은 제외). 이 규칙은 DB 유니크 인덱스가 강제하므로 같은 결제를 두 번 신청할 수 없습니다.
 
+모델 응답이 JSON 객체로 읽히지 않으면(실제 평가에서는 응답이 중간에 잘린 경우가 있었습니다) `StructuredOutputRetryInterceptor`가 같은 프롬프트로 한 번만 다시 요청합니다. 다시 받아도 깨져 있으면 신청은 실패(FAILED)하고 재시도 API로 이어 갑니다. 형식은 맞는데 값이 틀린 응답은 다시 요청하지 않습니다. 그런 응답은 판정 규칙과 카드 대사가 걸러 냅니다.
+
 정책 검토는 판정이 승인 필요(`NEEDS_APPROVAL`)일 때만 돕니다. 자동으로 처리되는 건은 검토 의견을 읽을 사람이 없으므로 추출 에이전트만 모델을 씁니다. 검토 의견(`reviewNotes`)은 승인 질문에 참고용으로만 붙고 판정에는 쓰이지 않습니다. 정책 검토가 실패하거나 30초 안에 끝나지 않으면 그 갈래만 빠지고, 팀장은 결정적 코드가 만든 승인 질문만으로 판단합니다.
 
 ## 실행 방법
@@ -86,6 +88,10 @@ EXPENSE_AGENT_MODEL=gpt-6-luna
 | `CLIPROXY_API_KEY` | `spring.ai.openai.api-key` | 없음 | API 키 |
 | `EXPENSE_AGENT_MODEL` | `spring.ai.openai.chat.model`, `spring.ai.openai.responses.model` | 없음 | 모델 이름 |
 | `SPRING_AI_OPENAI_CHAT_API` | `spring.ai.openai.chat.api` | `responses` | `responses` 또는 `chat-completions`. 엔드포인트가 Responses API를 지원하지 않으면 `chat-completions`로 바꿉니다. |
+| `SPRING_AI_OPENAI_TIMEOUT` | `spring.ai.openai.timeout` | `30s` | 모델 요청 한 번의 전체 제한 시간입니다(스트리밍 본문을 다 받을 때까지). 느린 모델로 바꾸면 늘리세요. |
+| `SPRING_AI_OPENAI_MAX_RETRIES` | `spring.ai.openai.max-retries` | `3` | 408, 409, 429, 5xx, 연결 오류의 재시도 횟수입니다. |
+
+**모델 호출이 실패할 때.** 재시도는 OpenAI Java SDK가 합니다. 위 오류를 0.5초부터 최대 8초까지 지수 백오프(지터 포함)로 다시 보내고 `Retry-After`를 따르며, 400 같은 요청 오류는 다시 보내지 않습니다. 시도 하나하나는 `okhttp.requests` 지표에 `status` 태그와 함께 남아서, 429가 몇 번 났는지 볼 수 있습니다. 제한 시간 30초는 평가 253건에서 신청 한 건 전체가 최대 13.5초였던 것을 근거로 잡았습니다. 기본값 60초로 두면 재시도까지 합쳐 호출 하나가 4분 넘게 멈출 수 있습니다. 이 동작은 `ModelRetryTest`가 가짜 서버로 확인합니다.
 
 ```dotenv
 # 예: 다른 OpenAI 호환 엔드포인트를 Chat Completions 모드로 쓰기
@@ -149,7 +155,7 @@ curl -s -u alice:pass -H 'content-type: application/json' \
 | `GET /api/claims` | EMPLOYEE | 최근 90일 동안 본인이 신청한 건의 요약 목록입니다(화면의 내 신청 목록). 금액, 가맹점, 일시는 카드 승인 값입니다. |
 | `POST /api/claims` | EMPLOYEE | `{"cardTransactionId":"...","receiptText":"...","memo":"..."}`로 내 카드 승인 건 하나에 영수증을 붙여 신청합니다. 남의 승인 건이면 404, 이미 살아 있는 신청이 붙은 승인 건이면 409입니다. 결과는 PAID, PENDING_APPROVAL, NEEDS_INFO, REJECTED, FAILED 중 하나입니다. |
 | `POST /api/claims/stream` | EMPLOYEE | 같은 신청을 SSE로 받습니다. 노드 진행 이벤트가 흐르고 마지막에 결과가 옵니다. |
-| `GET /api/claims/{id}` | 신청자 본인 | 신청을 조회합니다. 응답의 `card`는 지급 기준인 카드 승인 건, `extracted`는 영수증에서 읽은 값입니다. 다른 사람의 건이면 404입니다. |
+| `GET /api/claims/{id}` | 신청자 본인 | 신청을 조회합니다. 응답의 `card`는 지급 기준인 카드 승인 건, `extracted`는 영수증에서 읽은 값, `extractPromptVersion`은 그 값을 만든 추출 프롬프트 버전(추출 지시문과 출력 형식의 SHA-256 앞 12자리)입니다. 다른 사람의 건이면 404입니다. |
 | `POST /api/claims/{id}/retry` | 신청자 본인 | 팀장 결정 전에 실패(FAILED)했거나, 처리 중(RECEIVED)인 채 5분 넘게 멈춘 신청을 다시 실행합니다. 체크포인트가 있으면 그 지점부터 이어 가고, 이미 지급까지 끝난 건은 다시 실행하지 않고 PAID로 맞춥니다. 대상이 아니면 409입니다. |
 | `GET /api/approvals` | MANAGER | 직속 부하의 승인 대기 건 목록입니다. |
 | `POST /api/approvals/{id}` | 해당 건의 팀장 | `{"approved":true/false,"comment":"..."}`로 승인하거나 반려합니다. 체크포인트에서 이어 실행합니다. 이미 처리된 건이면 409입니다. |
@@ -157,7 +163,7 @@ curl -s -u alice:pass -H 'content-type: application/json' \
 | `POST /api/approvals/{id}/retry` | 결정한 팀장 | 내 결정이 실행에 전달되는 도중 실패(FAILED)했거나 처리 중(DECIDING)인 채 5분 넘게 멈춘 건을 **저장된 같은 결정으로** 이어 갑니다. 결정은 바꿀 수 없어서 반려한 건이 지급되지 않고, 결제 멱등 키 덕분에 두 번 지급되지도 않습니다. 대상이 아니면 409입니다. |
 | `POST /api/assistant/messages` | 로그인 사용자 | `{"message":"..."}`를 보내면 세션 기반 도우미가 자기 신청을 조회하고 대기 건을 취소합니다. 같은 세션에 동시 요청이 오면 409입니다. |
 | `GET /actuator/health` | 공개 | 헬스 체크 |
-| `GET /actuator/metrics/**` | MANAGER | `gen_ai.client.token.usage`(토큰 사용량), `expense.claims.decided`(결과별 신청 수), `expense.claims.agent.duration`(에이전트 실행 시간)을 봅니다. |
+| `GET /actuator/metrics/**` | MANAGER | `gen_ai.client.token.usage`(토큰 사용량), `expense.claims.decided`(결과별 신청 수), `expense.claims.agent.duration`(에이전트 실행 시간)을 봅니다. 비용은 `expense.agent.model.tokens`(단계 `stage`=`extract`, `review[policy]`별 누적 토큰), `expense.claims.tokens`(신청 한 건이 재시도까지 합쳐 쓴 토큰의 분포), `expense.claims.token.budget.exceeded`(예산 `app.llm.claim-token-budget`, 기본 15,000토큰을 넘은 신청 수)로 봅니다. 모델 응답이 깨져 다시 요청한 횟수는 `expense.agent.model.output.retries`, HTTP 시도별 상태 코드는 `okhttp.requests`입니다. |
 
 오류는 `ProblemDetail`로 응답합니다. 예를 들어 `/problems/model-failure`, `/problems/agent-iteration-limit`(502), `/problems/session-busy`(409)가 있습니다.
 
