@@ -6,7 +6,7 @@ import java.util.List;
 record EvalResult(int repeat, String id, List<String> tags, String status, String expectedVerdict,
 		String actualVerdict, boolean amountOk, boolean currencyOk, boolean spentAtOk, boolean merchantOk,
 		boolean categoryOk, boolean attendeesOk, String expectedSummary, String actualSummary, long latencyMs,
-		long promptTokens, long completionTokens) {
+		long extractPromptTokens, long extractCompletionTokens, long reviewTokens) {
 
 	boolean verdictOk() {
 		return this.expectedVerdict.equals(this.actualVerdict);

@@ -14,17 +14,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
-import java.util.stream.Collectors;
 
 import dev.pgkim.expense.TestClockConfiguration;
 import dev.pgkim.expense.TestcontainersConfiguration;
+import dev.pgkim.expense.agent.ClaimAgentFactory;
 import dev.pgkim.expense.claim.ClaimService;
 import dev.pgkim.expense.claim.ClaimView;
 import dev.pgkim.expense.domain.ClaimStatus;
 import dev.pgkim.expense.domain.ExtractedExpense;
+import dev.pgkim.expense.observability.AuditTrailFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.junit.jupiter.api.Tag;
@@ -34,6 +34,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
+import static dev.pgkim.expense.eval.EvalStats.avg;
+import static dev.pgkim.expense.eval.EvalStats.row;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -58,13 +60,19 @@ class ExtractionEvalLlmTest {
 	@Autowired
 	JsonMapper jsonMapper;
 
+	@Autowired
+	AuditTrailFeature auditTrail;
+
+	@Autowired
+	ClaimAgentFactory agentFactory;
+
 	@Test
 	void evaluate() throws IOException {
 		List<EvalCase> cases = loadCases();
 		int repeat = Math.max(1, Integer.getInteger("eval.repeat", 1));
 		double minAmountAccuracy = Double.parseDouble(System.getProperty("eval.minAmountAccuracy", "0.9"));
 
-		EvalSubmitter submitter = new EvalSubmitter(this.claimService, this.jdbc);
+		EvalSubmitter submitter = new EvalSubmitter(this.claimService, this.jdbc, this.auditTrail);
 		List<EvalResult> results = new ArrayList<>();
 		for (int r = 1; r <= repeat; r++) {
 			for (EvalCase c : cases) {
@@ -114,7 +122,7 @@ class ExtractionEvalLlmTest {
 				spentAtOk(e.spentAt(), actual), merchantOk(e.merchant(), actual),
 				eq(e.category(), (actual != null && actual.category() != null) ? actual.category().name() : null),
 				actual != null && e.attendeesCount() == actual.attendeesOrEmpty().size(), describe(e), describe(actual),
-				s.latencyMs(), s.promptTokens(), s.completionTokens());
+				s.latencyMs(), s.extractPromptTokens(), s.extractCompletionTokens(), s.reviewTokens());
 	}
 
 	private static boolean eq(String expected, String actual) {
@@ -164,23 +172,19 @@ class ExtractionEvalLlmTest {
 
 	/** 반복 회차마다 predicate 비율을 구한 통계. */
 	private static DoubleSummaryStatistics meanPerRepeat(List<EvalResult> results, Predicate<EvalResult> ok) {
-		return perRepeat(results, (rs) -> rs.stream().filter(ok).count() / (double) rs.size());
+		return EvalStats.ratioPerRepeat(results, EvalResult::repeat, ok);
 	}
 
 	private static DoubleSummaryStatistics perRepeat(List<EvalResult> results, ToDoubleFunction<List<EvalResult>> f) {
-		return results.stream()
-			.collect(Collectors.groupingBy(EvalResult::repeat))
-			.values()
-			.stream()
-			.mapToDouble(f)
-			.summaryStatistics();
+		return EvalStats.perRepeat(results, EvalResult::repeat, f);
 	}
 
 	private String summary(List<EvalResult> results, int caseCount, int repeat) {
 		StringBuilder sb = new StringBuilder();
 		sb.append("# 추출·판정 평가 요약\n\n");
 		sb.append("- 케이스 %d건 × 반복 %d회 (기준일 2026-12-05)\n".formatted(caseCount, repeat));
-		sb.append("- 실행 모델: `%s`\n\n".formatted(System.getenv().getOrDefault("EXPENSE_AGENT_MODEL", "(기본값)")));
+		sb.append("- 실행 모델: `%s`\n".formatted(System.getenv().getOrDefault("EXPENSE_AGENT_MODEL", "(기본값)")));
+		sb.append("- 추출 프롬프트 버전: `%s`\n\n".formatted(this.agentFactory.extractPromptVersion()));
 
 		sb.append("## 지표\n\n| 지표 | 값 | 최소 | 최대 |\n|---|---|---|---|\n");
 		Map<String, Predicate<EvalResult>> accuracies = new LinkedHashMap<>();
@@ -194,8 +198,11 @@ class ExtractionEvalLlmTest {
 		accuracies.forEach((name, ok) -> row(sb, name, meanPerRepeat(results, ok), true));
 		row(sb, "FAILED 비율", meanPerRepeat(results, (x) -> x.status().equals("FAILED")), true);
 		row(sb, "케이스당 지연(ms)", perRepeat(results, (rs) -> avg(rs, EvalResult::latencyMs)), false);
-		row(sb, "케이스당 prompt 토큰", perRepeat(results, (rs) -> avg(rs, EvalResult::promptTokens)), false);
-		row(sb, "케이스당 completion 토큰", perRepeat(results, (rs) -> avg(rs, EvalResult::completionTokens)), false);
+		row(sb, "케이스당 추출 prompt 토큰", perRepeat(results, (rs) -> avg(rs, EvalResult::extractPromptTokens)), false);
+		row(sb, "케이스당 추출 completion 토큰", perRepeat(results, (rs) -> avg(rs, EvalResult::extractCompletionTokens)),
+				false);
+		row(sb, "케이스당 정책 검토 토큰(승인 대기 건만 발생)", perRepeat(results, (rs) -> avg(rs, EvalResult::reviewTokens)),
+				false);
 
 		sb.append("\n## 태그별 판정 정확도\n\n| 태그 | 정확도 | 건수 |\n|---|---|---|\n");
 		Map<String, List<EvalResult>> byTag = new LinkedHashMap<>();
@@ -223,15 +230,6 @@ class ExtractionEvalLlmTest {
 	private static boolean allOk(EvalResult x) {
 		return x.verdictOk() && x.amountOk() && x.currencyOk() && x.spentAtOk() && x.merchantOk() && x.categoryOk()
 				&& x.attendeesOk();
-	}
-
-	private static double avg(List<EvalResult> rs, Function<EvalResult, Long> f) {
-		return rs.stream().mapToLong(f::apply).average().orElse(0);
-	}
-
-	private static void row(StringBuilder sb, String name, DoubleSummaryStatistics s, boolean ratio) {
-		String fmt = ratio ? "| %s | %.3f | %.3f | %.3f |\n" : "| %s | %.0f | %.0f | %.0f |\n";
-		sb.append(fmt.formatted(name, s.getAverage(), s.getMin(), s.getMax()));
 	}
 
 }
